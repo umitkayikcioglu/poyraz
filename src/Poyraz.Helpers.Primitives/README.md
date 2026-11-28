@@ -7,6 +7,14 @@ A .NET library implementing the **Result Pattern** for functional error handling
 ### `Error`
 
 Represents a domain or validation problem with a `Code` and optional `Values`.
+The first constructor argument is stored in `Code`. Additional arguments are stored in
+`Values` for the numbered placeholders in a composite format string; they are not a
+separate description or message. `Error` stores these fields without formatting or translating them.
+
+Use a complete message when the consumer displays errors directly. Use a message key only
+when the consuming application explicitly resolves that key. The language belongs to the
+consuming application's contract; for example, Midgard returns Turkish messages directly
+and does not rely on UI translation.
 
 ```csharp
 using Poyraz.Helpers.Primitives;
@@ -15,18 +23,25 @@ using Poyraz.Helpers.Primitives;
 Error.None;                     // No error (used internally for success)
 Error.NullValues;               // "Error.NullValue" - used when a value is null
 
-// Custom errors — code only
-var err = new Error("User.NotFound");
+// Complete message: no formatting arguments
+var err = new Error("The user was not found.");
 
-// Custom errors — code + descriptive values (params object[])
-var err2 = new Error("User.NotFound", "The user with the specified ID was not found.");
-var err3 = new Error("Validation.Range", "Age", "must be between 1 and 150");
-// err3.Code   == "Validation.Range"
-// err3.Values == ["Age", "must be between 1 and 150"]
+// Composite format string and its arguments (params object[])
+var err2 = new Error("User {0} was not found.", 42);
+var err3 = new Error("Age must be between {0} and {1}.", 1, 150);
+// err3.Code   == "Age must be between {0} and {1}."
+// err3.Values == ["1", "150"]
 
-// Implicit conversion to string returns the Code
-string code = err; // "User.NotFound"
+// Formatting, when needed, is performed by the consumer
+string message = string.Format(err3.Code, err3.Values);
+
+// Implicit conversion returns Code unchanged; it does not apply Values
+string template = err3; // "Age must be between {0} and {1}."
 ```
+
+Do not write `new Error("User.NotFound", "The user was not found.")` expecting a
+code-and-description pair. The second string is placed in `Values`; it is not a description,
+and a consumer that displays `Code` will still display `User.NotFound`.
 
 ### `Result` (no data)
 
@@ -91,7 +106,7 @@ Validate a value against one or more predicates, collecting all errors.
 Result<int> validated = Result.Ensure(
     age,
     v => v >= 0,
-    new Error("Age.Negative", "Age cannot be negative.")
+    new Error("Age cannot be negative.")
 );
 
 // Multiple predicates — all are evaluated and errors are combined
@@ -200,7 +215,7 @@ Result plain = typed.GetResultWithoutData(); // Result without Data property
 ```csharp
 // Serialize errors to JSON string
 string json = result.ErrorSerialize();
-// e.g. [{"Code":"User.NotFound","Values":["..."]}]
+// e.g. [{"Code":"User {0} was not found.","Values":["42"]}]
 
 // Deserialize back
 Error[] errors = Result.ErrorDeserialize(json);

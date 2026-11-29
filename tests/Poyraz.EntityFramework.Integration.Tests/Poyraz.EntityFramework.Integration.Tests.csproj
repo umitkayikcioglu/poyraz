@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.*" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.*" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.*" />
+    <PackageReference Include="Testcontainers.MsSql" Version="4.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Poyraz.EntityFramework/Poyraz.EntityFramework.csproj" />
+    <ProjectReference Include="../../src/Poyraz.Helpers.Primitives/Poyraz.Helpers.Primitives.csproj" Condition="'$(Configuration)' == 'Debug'" />
+    <PackageReference Include="Poyraz.Helpers.Primitives" Version="10.*" Condition="'$(Configuration)' == 'Release'" />
+    <EmbeddedResource Include="Resources/SQL/*.sql" />
+  </ItemGroup>
+</Project>

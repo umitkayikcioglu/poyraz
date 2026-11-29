@@ -18,12 +18,15 @@ on:
     paths:
       - '.github/workflows/ci-Poyraz.EntityFramework.yml'
       - 'src/Poyraz.EntityFramework/**'
+      - 'tests/Poyraz.EntityFramework.*.Tests/**'
+      - 'tests/coverage.runsettings'
+      - 'tools/verify-net10-upgrade.ps1'
 
 permissions:
   contents: write
 
 env:
-  version: '8.0'
+  version: '10.0'
   productionBranch: 'master'
   stagingBranch: 'release-preview'
   testingBranch: 'release-qa'
@@ -48,10 +51,9 @@ jobs:
       packageOutputPath: './artifacts/packages'
       publishOutputPath: './artifacts/staging'
       projectFile: './src/Poyraz.EntityFramework/Poyraz.EntityFramework.csproj'
-      projectTestFile: './test/Poyraz.EntityFramework.Tests/Poyraz.EntityFramework.Tests.csproj'
       repositoryDispatchEventType: 'Poyraz.EntityFramework'
     if: contains(toJson(github.event.commits), '[skip ci]') == false
-    timeout-minutes: 3
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     environment: ${{github.event.inputs.environment}}
     outputs:
@@ -134,25 +136,40 @@ jobs:
           Add-Content $env:GITHUB_OUTPUT "isDevelopment=$isDevelopment"
           Add-Content $env:GITHUB_ENV "version=$version"
 
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet10
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Add PackageManager
         run: |
             dotnet nuget add source https://nuget.pkg.github.com/umitkayikcioglu/index.json -n github -u ${{github.actor}} -p ${{secrets.PAT}} --store-password-in-clear-text
 
+      - name: Test
+        shell: pwsh
+        run: ./tools/verify-net10-upgrade.ps1 -Scope EntityFramework -CheckGateFailures
+
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: artifacts/test-results/
+          if-no-files-found: error
+
       - name: Restore
-        run: dotnet restore $projectFile -p:Version=$version
+        run: dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version
 
       - name: Build
-        run: dotnet build $projectFile --configuration $buildConfiguration -p:Version=$version
-
-      - name: Test
-        run: dotnet test $projectTestFile --configuration $buildConfiguration -p:CollectCoverage=true
-        continue-on-error: true
+        run: dotnet build $projectFile --configuration $buildConfiguration --no-restore -p:Version=$version
 
       - name: Publish
-        run: dotnet publish $projectFile --configuration $buildConfiguration --no-restore --no-build --output ${{env.publishOutputPath}}
+        run: dotnet publish $projectFile --configuration $buildConfiguration --no-restore --no-build -p:Version=$version --output ${{env.publishOutputPath}}
 
       - name: Pack
-        run: dotnet pack $projectFile --configuration $buildConfiguration --no-restore --no-build --output ${{env.packageOutputPath}}
+        run: dotnet pack $projectFile --configuration $buildConfiguration --no-restore --no-build -p:Version=$version --output ${{env.packageOutputPath}}
 
       - name: Publish artifacts
         uses: actions/upload-artifact@v4
@@ -167,12 +184,25 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            github.rest.git.createRef({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: 'refs/tags/v${{env.version}}',
-              sha: context.sha
-            })
+            const tag = 'tags/v${{env.version}}';
+            try {
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `refs/${tag}`,
+                sha: context.sha
+              });
+            } catch (error) {
+              if (error.status !== 422) throw error;
+              const { data } = await github.rest.git.getRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: tag
+              });
+              if (data.object.sha !== context.sha) {
+                throw new Error(`Existing ${tag} points to a different commit.`);
+              }
+            }
 
       - name: Create Release
         if: steps.extract_metadata_environment.outputs.isProduction == true
@@ -209,6 +239,13 @@ jobs:
     permissions:
       id-token: write
     steps:
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet10
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Download packages
         uses: actions/download-artifact@v4
         with:

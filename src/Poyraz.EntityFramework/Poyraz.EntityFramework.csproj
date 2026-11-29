@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net8.0</TargetFramework>
+		<TargetFramework>net10.0</TargetFramework>
 		<LangVersion>latest</LangVersion>
 		<!--<Nullable>enable</Nullable>-->
 		<ImplicitUsings>disable</ImplicitUsings>
@@ -31,12 +31,12 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.*" />
-		<PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.*" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.*" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.*" />
 	</ItemGroup>
 
 	<ItemGroup Condition=" '$(Configuration)' == 'Release' ">
-		<PackageReference Include="Poyraz.Helpers.Primitives" Version="[8.0.4,)">
+		<PackageReference Include="Poyraz.Helpers.Primitives" Version="10.*">
 			<NoWarn>NU1603</NoWarn>
 			<NoWarn>NU1604</NoWarn>
 		</PackageReference>

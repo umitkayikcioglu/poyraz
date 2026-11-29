@@ -2,6 +2,8 @@
 
 A .NET library implementing the **Result Pattern** for functional error handling. Instead of throwing exceptions for validation failures and domain rule violations, return a `Result` or `Result<T>` that explicitly represents success or failure.
 
+Version 10.x targets .NET 10. Keep the 8.x package line for applications remaining on .NET 8. Public Result and Error behavior is unchanged by this framework upgrade.
+
 ## API Reference
 
 ### `Error`
@@ -187,6 +189,8 @@ var result = GetUser(id)
 
 Execute logic regardless of success or failure:
 
+The overload returning `Result<TOut>` is an exception: it short-circuits on failure and preserves the errors without invoking the callback.
+
 ```csharp
 // Action<Result> — side effects
 GetUser(id).OnBoth(r => _logger.LogInformation($"Success: {r.IsSuccess}"));
@@ -203,11 +207,11 @@ ApiResponse response = GetUser(id).OnBoth(r =>
 
 #### `GetResultWithoutData`
 
-Strip the data from a `Result<T>`, returning a plain `Result` while preserving success/failure state:
+Return the success/failure state through the `Result` base type. The current implementation creates a `Result<Result>` wrapper; it does not erase data from the runtime object.
 
 ```csharp
 Result<User> typed = GetUser(id);
-Result plain = typed.GetResultWithoutData(); // Result without Data property
+Result plain = typed.GetResultWithoutData(); // Base-type view; runtime object is Result<Result>
 ```
 
 ### Error Serialization
@@ -230,7 +234,7 @@ Wraps a collection with pagination metadata. Properties: `Items` (TItem[]), `Tot
 ResultList<UserDto> list = usersArray;
 
 // Manual — when total differs from page size (pagination)
-var list = new ResultList<UserDto>(pageItems, totalCount: 500);
+var list = new ResultList<UserDto>(pageItems, totalResults: 500);
 // list.Items         = pageItems
 // list.ResultsPerPage = pageItems.Length (e.g. 20)
 // list.TotalResults   = 500

@@ -2,6 +2,8 @@
 
 Clean abstractions over Entity Framework Core: generic Repository, UnitOfWork, Specification pattern, dynamic query-string-based sorting/searching/pagination, and date range filtering.
 
+Version 10.x targets .NET 10 and uses EF Core `10.*`. Release builds reference Poyraz.Helpers.Primitives using `10.*`; the generated package records the resolved version as its dependency minimum. Consuming applications need a compatible EF Core 10 database provider. Keep the 8.x package line for .NET 8 applications.
+
 ## Features
 
 - **`IEntity`** / **`IEntityWithExternalId`** / **`ISimpleAuditable`** — Entity marker interfaces (`long Id`, `Guid RowGuid`, `DateTime CreatedAt`).

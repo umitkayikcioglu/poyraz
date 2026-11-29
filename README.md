@@ -2,6 +2,22 @@
 
 Poyraz is a suite of .NET libraries for **functional error handling** and **Entity Framework Core abstractions**. It provides the Result Pattern for safe error propagation without exceptions, and clean Repository/UnitOfWork/Specification patterns for data access.
 
+## .NET 10 upgrade
+
+The 10.x packages target `net10.0` and require .NET 10. EntityFramework uses EF Core `10.*`; use a compatible EF Core 10 provider in consuming applications. Applications remaining on .NET 8 should keep the 8.x packages.
+
+Use a .NET 10 SDK. Debug references the local Primitives project; Release restores Primitives `10.*` from a package feed. Automatic packaging and `LangVersion=latest` are retained.
+
+```pwsh
+dotnet restore Poyraz.sln -p:Configuration=Debug
+dotnet build Poyraz.sln -c Debug --no-restore
+pwsh ./tools/verify-net10-upgrade.ps1 -CheckGateFailures
+```
+
+The test command requires Docker and runs SQL Server 2022 with compatibility level 160. It writes TRX and Cobertura reports under `artifacts/test-results` and requires at least 80% line coverage in each library. Use `-Scope Primitives` to run only the Primitives unit tests.
+
+Both existing workflows retain their channels and independent `10.0.${GITHUB_RUN_NUMBER}` counters. Before the first EntityFramework Release build, publish a stable Primitives 10.x package (or supply one through a local feed). No particular patch is required. Preview EntityFramework builds also consume stable Primitives; the generated package records the dependency version selected at restore. See the [test contract](docs/test-cases/net10-upgrade.md) for migration checks and results.
+
 ## Packages
 
 ### Poyraz.Helpers.Primitives
@@ -42,7 +58,7 @@ Result<UserDto> dto = GetUser(id)
     .Map(u => new UserDto { Name = u.Name });
 
 // Paginated results
-var list = new ResultList<UserDto>(pageItems, totalCount: 500);
+var list = new ResultList<UserDto>(pageItems, totalResults: 500);
 ```
 
 📖 [Full documentation →](src/Poyraz.Helpers.Primitives/README.md)

@@ -31,6 +31,7 @@ env:
   stagingBranch: 'release-preview'
   testingBranch: 'release-qa'
   integrationBranch: 'develop'
+  hasSha: ${{contains(toJson(github.event.client_payload), '"sha"')}}
 
 defaults:
   run:
@@ -51,7 +52,6 @@ jobs:
       publishOutputPath: './artifacts/staging'
       projectFile: './src/Poyraz.EntityFramework/Poyraz.EntityFramework.csproj'
       repositoryDispatchEventType: 'Poyraz.EntityFramework'
-      DISPATCH_SHA: ${{ github.event.client_payload.sha }}
     if: contains(toJson(github.event.commits), '[skip ci]') == false
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -61,7 +61,6 @@ jobs:
       repositoryDispatchEventType: ${{env.repositoryDispatchEventType}}
       repository: ${{steps.extract_metadata.outputs.repository}}
       branch: ${{steps.extract_metadata.outputs.branch}}
-      sha: ${{steps.extract_metadata.outputs.sha}}
       isProduction: ${{steps.extract_metadata_environment.outputs.isProduction}}
       isStaging: ${{steps.extract_metadata_environment.outputs.isStaging}}
       isTesting: ${{steps.extract_metadata_environment.outputs.isTesting}}
@@ -69,34 +68,25 @@ jobs:
       isDevelopment: ${{steps.extract_metadata_environment.outputs.isDevelopment}}
 
     steps:
-      - if: github.event_name == 'repository_dispatch'
-        name: Validate dispatch commit
-        run: |
-          if [[ ! "$DISPATCH_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "::error::Expected a full commit SHA in client_payload.sha"
-            exit 1
-          fi
+      - if: env.hasSha=='false'
+        name: Checkout
+        uses: actions/checkout@v7
 
-      - name: Checkout
-        uses: actions/checkout@v4
+      - if: env.hasSha=='true'
+        name: CheckoutRepositoryDispatch
+        uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.client_payload.sha }}
+          ref: ${{github.event.client_payload.branch}}
 
       - name: Extract metadata
         id: extract_metadata
         shell: pwsh
-        env:
-          DISPATCH_BRANCH: ${{ github.event.client_payload.branch }}
         run: |
-          $sha = git rev-parse --verify HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the checked-out commit.' }
-          if ($env:GITHUB_EVENT_NAME -eq 'repository_dispatch') {
-            if ($sha -ne $env:DISPATCH_SHA) { throw 'Checkout does not match the dispatch commit.' }
-            $branch = $env:DISPATCH_BRANCH
+          if ($env:hasSha -eq $true) {
+            $branch = "${{github.event.client_payload.branch}}"
           } else {
             $branch = "$env:GITHUB_REF" -replace 'refs/heads/', ''
           };
-          Add-Content $env:GITHUB_OUTPUT "sha=$sha"
           Add-Content $env:GITHUB_OUTPUT "branch=$branch"
           Add-Content $env:GITHUB_OUTPUT "branchsafe=$($branch -replace '/', '-')"
           Add-Content $env:GITHUB_OUTPUT "repository=$($env:GITHUB_REPOSITORY -replace '.*/', '')"
@@ -105,15 +95,13 @@ jobs:
       - name: Extract metadata environment
         id: extract_metadata_environment
         shell: pwsh
-        env:
-          SOURCE_BRANCH: ${{ steps.extract_metadata.outputs.branch }}
         run: |
           $isProduction = 0
           $isStaging = 0
           $isTesting = 0
           $isIntegration = 0
           $isDevelopment = 0
-          $branch = $env:SOURCE_BRANCH
+          $branch = "${{steps.extract_metadata.outputs.branch}}"
 
           if ($branch -eq "${{env.productionBranch}}" -or "${{github.event.inputs.environment}}" -eq "production") {
             $isProduction = 1
@@ -149,7 +137,7 @@ jobs:
           Add-Content $env:GITHUB_ENV "version=$version"
 
       - name: Setup .NET 11
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         env:
           DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet11
         with:
@@ -157,7 +145,6 @@ jobs:
 
       - name: Add PackageManager
         run: |
-            echo "Project=$projectFile SDK=$(dotnet --version) Version=$version SHA=${{ steps.extract_metadata.outputs.sha }}"
             dotnet nuget add source https://nuget.pkg.github.com/umitkayikcioglu/index.json -n github -u ${{github.actor}} -p ${{secrets.PAT}} --store-password-in-clear-text
 
       - name: Test
@@ -166,63 +153,14 @@ jobs:
 
       - name: Publish test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: artifacts/test-results/
           if-no-files-found: error
 
-      - name: Wait for stable Primitives on NuGet.org
-        timeout-minutes: 5
-        run: |
-          package=poyraz.helpers.primitives
-          base="https://api.nuget.org/v3-flatcontainer/$package"
-          file=$(mktemp)
-          trap 'rm -f "$file"' EXIT
-          trap 'echo "::error::Primitives 11.x unavailable after 5 minutes. Confirm publication and rerun EF."; exit 1' INT TERM
-
-          fetch() {
-            local status
-            status=$(curl -sL --proto '=https' --max-time 15 -o "$file" -w '%{http_code}' "$base/$1") || status="curl-$?"
-            case "$status" in
-              200) return 0 ;;
-              404) return 1 ;;
-              408|429|500|502|503|504|curl-6|curl-7|curl-18|curl-28|curl-52|curl-55|curl-56|curl-92)
-                echo "::warning::Temporary NuGet failure ($status)"; return 1 ;;
-              *) echo "::error::NuGet request failed ($status)"; exit 1 ;;
-            esac
-          }
-
-          delay=2
-          while true; do
-            if fetch index.json; then
-              stable=$(jq -ers '
-                def valid_version:
-                  "(0|[1-9][0-9]*)" as $number
-                  | "(\($number)|[0-9]*[a-z-][0-9a-z-]*)" as $label
-                  | type == "string" and test(
-                      "\\A\($number)([.]\($number)){2}([.][1-9][0-9]*)?(-\($label)([.]\($label))*)?\\z"
-                    );
-                select(length == 1) | .[0].versions
-                | select(type == "array" and all(.[]; valid_version))
-                | map(select(startswith("11.") and (contains("-") | not)))
-                | max_by(split(".") | map(tonumber)) // ""
-              ' "$file" 2>/dev/null) || { echo "::error::Invalid NuGet index"; exit 1; }
-              if [[ -n "$stable" ]] && fetch "$stable/$package.$stable.nupkg"; then
-                unzip -tq "$file" >/dev/null || { echo "::error::Invalid Primitives package"; exit 1; }
-                echo "Primitives $stable available on NuGet.org after ${SECONDS}s"
-                break
-              fi
-            fi
-            echo "Waiting for stable Primitives 11.x on NuGet.org (${SECONDS}s elapsed)"
-            sleep $((delay + RANDOM % 3))
-            delay=$((delay < 16 ? delay * 2 : 16))
-          done
-
       - name: Restore
-        run: |
-          dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version --source https://api.nuget.org/v3/index.json
-          jq -er '.libraries | keys[] | select(test("^Poyraz[.]Helpers[.]Primitives/11[.][0-9]+[.][0-9]+([.][1-9][0-9]*)?$"))' "$(dirname "$projectFile")/obj/project.assets.json"
+        run: dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version --source https://api.nuget.org/v3/index.json
 
       - name: Build
         run: dotnet build $projectFile --configuration $buildConfiguration --no-restore -p:Version=$version
@@ -234,7 +172,7 @@ jobs:
         run: dotnet pack $projectFile --configuration $buildConfiguration --no-restore --no-build -p:Version=$version --output ${{env.packageOutputPath}}
 
       - name: Publish artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages
           path: ${{env.packageOutputPath}}/*.nupkg
@@ -243,17 +181,16 @@ jobs:
 
       - name: Create tag
         if: steps.extract_metadata_environment.outputs.isProduction == false
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const tag = 'tags/v${{env.version}}';
-            const sha = '${{ steps.extract_metadata.outputs.sha }}';
             try {
               await github.rest.git.createRef({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 ref: `refs/${tag}`,
-                sha
+                sha: context.sha
               });
             } catch (error) {
               if (error.status !== 422) throw error;
@@ -262,7 +199,7 @@ jobs:
                 repo: context.repo.repo,
                 ref: tag
               });
-              if (data.object.sha !== sha) {
+              if (data.object.sha !== context.sha) {
                 throw new Error(`Existing ${tag} points to a different commit.`);
               }
             }
@@ -270,12 +207,11 @@ jobs:
       - name: Create Release
         if: steps.extract_metadata_environment.outputs.isProduction == true
         id: create_release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
         with:
           tag_name: v${{env.version}}
-          target_commitish: ${{ steps.extract_metadata.outputs.sha }}
           name: ${{github.workflow}}.${{env.version}}
           draft: false
           prerelease: false
@@ -288,7 +224,7 @@ jobs:
         run: dotnet nuget push '${{env.packageOutputPath}}/*.nupkg' --skip-duplicate --source "github" --api-key ${{secrets.PAT}}
 
       - name: Publish artifacts (output)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: output
@@ -304,14 +240,14 @@ jobs:
       id-token: write
     steps:
       - name: Setup .NET 11
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         env:
           DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet11
         with:
           dotnet-version: '11.0.x'
 
       - name: Download packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: packages
           path: ./artifacts/packages
@@ -340,9 +276,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Repository Dispatch
-        uses: peter-evans/repository-dispatch@v3
+        uses: peter-evans/repository-dispatch@v4
         with:
           token: ${{secrets.PAT}}
           repository: ${{matrix.repo}}
           event-type: ${{needs.build.outputs.repositoryDispatchEventType}}
-          client-payload: '{"sha": "${{needs.build.outputs.sha}}", "version": "${{needs.build.outputs.version}}", "repository": "${{needs.build.outputs.repository}}", "branch": "${{needs.build.outputs.branch}}", "isProduction": "${{needs.build.outputs.isProduction}}", "isStaging": "${{needs.build.outputs.isStaging}}", "isTesting": "${{needs.build.outputs.isTesting}}", "isIntegration": "${{needs.build.outputs.isIntegration}}", "isDevelopment": "${{needs.build.outputs.isDevelopment}}"}'
+          client-payload: '{"sha": "${{github.sha}}", "version": "${{needs.build.outputs.version}}", "repository": "${{needs.build.outputs.repository}}", "branch": "${{needs.build.outputs.branch}}", "isProduction": "${{needs.build.outputs.isProduction}}", "isStaging": "${{needs.build.outputs.isStaging}}", "isTesting": "${{needs.build.outputs.isTesting}}", "isIntegration": "${{needs.build.outputs.isIntegration}}", "isDevelopment": "${{needs.build.outputs.isDevelopment}}"}'

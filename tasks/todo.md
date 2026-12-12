@@ -2,17 +2,17 @@
 
 ## Review and results — 20261212
 
-- [x] Upgrade both libraries and all three test projects. The implementation review passed after the dispatch SHA and NuGet index fixes.
-- [x] Verify [48 scenarios](../docs/test-cases/net11-upgrade.md). Debug and Release each passed 152 tests with zero skips.
+- [x] Upgrade both libraries and all three test projects. Debug and Release each passed 152 tests with zero skips in [Phase 2](../docs/test-cases/net11-upgrade.md).
 - [x] Record user approval of [AC-11](../docs/test-cases/net11-upgrade.md#ac-11-approval), Phase 2 and the test review.
 
 ## PR #7 follow-up
 
 - [x] Preserve the original README examples and .NET 10 history. Correct the provider, grouping and CI instructions.
-- [x] Separate the package availability check from EF Release restore and restrict restore to NuGet.org.
-- [x] Verify source selection with two feeds and rerun the affected checks.
+- [x] Restore the original checkout, tag and dispatch behavior in both workflows.
+- [x] Update GitHub Actions and restore EF Release directly from NuGet.org without polling or jq.
+- [x] Verify the workflow changes and align the test contract.
 
-All 152 Debug tests passed. EF Release selected 11.0.37 from the allowed local feed, ignored 11.0.38 on the second feed and failed with NU1101 when the allowed feed lacked Primitives.
+Both workflows passed the offline checks. EF Release selected 11.0.37 from the allowed local feed and ignored 11.0.38 on the second feed. NuGet.org returned NU1102 because stable Primitives 11.x was not yet published.
 
 # Poyraz .NET 10 — Review cleanup
 

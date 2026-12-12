@@ -10,5 +10,5 @@
 - Keep permanent automation proportional to ongoing needs. One-off migration probes do not need to become maintained repository tools; retain the CI runner and concise results.
 - Adding tests to a solution requires checking the full Debug and Release graphs. Test references must respect the production project's configuration-dependent dependency selection.
 - Preserve working examples during upgrades. Limit README edits to compatibility notes and verified corrections.
-- Verify the dispatch commit and reject malformed NuGet indexes before selecting a version.
-- Check package availability and restore from the same source. Verify with a newer version on a second feed.
+- Keep existing checkout, tagging and dispatch behavior during SDK upgrades. Use NuGet restore directly unless a separate availability check is requested.
+- Verify source restrictions with a newer version on a second feed.

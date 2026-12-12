@@ -10,7 +10,7 @@
 | Status | Phase 2 results and test review approved on 20261212. |
 | Author | workflow-tester |
 
-The 48 cases cover 12 acceptance criteria. They include the 43 cases from the .NET 10 baseline and five new cases for package availability and split queries. A case can cover multiple MSTest results or a workflow check.
+The 45 active cases cover 12 acceptance criteria. They include the 43 cases from the .NET 10 baseline, EF Release source selection and split-query concurrency. A case can cover multiple MSTest results or a workflow check.
 
 ## Acceptance Criteria Coverage
 
@@ -22,7 +22,7 @@ The 48 cases cover 12 acceptance criteria. They include the 43 cases from the .N
 | AC-04 | Preserve the two workflows, channels, permissions and publishing sequence. | TC-006, TC-007, TC-026, TC-ERR07 | YAML comparison and simulated events |
 | AC-05 | Continue each independent run counter without reset or offset. | TC-006, TC-026 | Versions for distinct runs and reruns |
 | AC-06 | Use stable SDK 11 and floating package versions. | TC-001, TC-002, TC-007, TC-029 | SDK logs, project references and resolved dependency versions |
-| AC-07 | Require downloadable stable Primitives 11.x before EF Release restore. | TC-005, TC-026, TC-030, TC-E07, TC-ERR09, TC-ERR10 | Timed source responses, restore calls and failure boundaries |
+| AC-07 | Restore stable Primitives `11.*` from NuGet.org only in EF Release CI. | TC-005, TC-026, TC-030 | Restore command and isolated two-feed results |
 | AC-08 | Build the solution in Debug and Release without new warnings or NU1603. | TC-003, TC-004, TC-005 | Debug and Release logs, assets and nuspec |
 | AC-09 | Pass all 151 existing tests and the new split-query test in both configurations. | TC-003, TC-009–023, TC-025, TC-027–028, TC-E01–06, TC-ERR01–06, TC-ERR08, TC-ERR11 | Per-project test identities and TRX outcomes |
 | AC-10 | Enforce at least 80% line coverage independently for each library. | TC-025 | Debug Cobertura union and nine negative checks |
@@ -47,7 +47,7 @@ All cases are required and high priority. A negative test passes only when the i
 - Run each configuration separately. Record the commit, SDK, resolved versions, warnings and elapsed time. Use the same SQL image and data on both runtimes.
 - The [SQL fixture](../../tests/Poyraz.EntityFramework.Integration.Tests/SqlServerFixture.cs) uses production registration, one SQL Server 2022 container per assembly and a fresh database per test. It checks compatibility level 160 and `SQL_Latin1_General_CP1_CI_AS`.
 - For local Release tests, pack a stable Primitives 11.x build into a temporary feed. Map `Poyraz.*` exclusively to it. Use fresh caches, different patch numbers for the two packages and verify hashes. Keep these builds local.
-- Run workflow steps with simulated network responses and a controlled clock. Record calls and delays. Disable live publishing, tags and dispatches.
+- Compare workflow steps with the .NET 10 baseline. Stub external calls and disable live publishing, tags and dispatches.
 
 ### Functional, integration and release cases
 
@@ -59,7 +59,7 @@ All cases are required and high priority. A negative test passes only when the i
 | TC-004 | B | Inspect automatic build packages and CI-style Release packs, including nuspecs. | Unchanged IDs, versions matching each build, README and only `lib/net11.0` library assets. No test files or test dependencies. EF’s Primitives minimum equals the restored stable version. | Pass |
 | TC-005 | B | Install stable and preview EF into separate clean `net11.0` consumers without source references. Run Result/JSON, DI and query examples with the matching provider. | Both restore stable Primitives transitively and execute successfully without NU1603. Test the declared minimum in isolation and match package hashes. A `net10.0` control can still consume the prior 10.x packages. | Pass |
 | TC-006 | W | Execute both metadata steps with different run numbers. Repeat on master, release-preview, release-qa, develop and a feature branch. | Use `11.0.${GITHUB_RUN_NUMBER}` with no offset or reset. Reruns keep N. Suffixes are respectively absent, `-preview`, `-qa`, `-develop` and `-dev`. Branch controls the channel on EF dispatch. | Pass |
-| TC-007 | W | Compare the workflows. Exercise push, manual and dispatch inputs. On EF dispatch provide a full SHA and a branch that can move. | Keep both files, triggers, concurrency, permissions and trusted publishing. Both jobs select `11.0.x` in `dotnet11`. EF checks out the supplied SHA and verifies HEAD. Scoped Debug tests precede Release restore and block delivery on failure. | Pass |
+| TC-007 | W | Compare both workflows with the baseline and check the upgraded Action inputs. Exercise push, manual and dispatch inputs. | Preserve triggers, concurrency, permissions and trusted publishing. Dispatch with a SHA checks out the supplied branch. Both workflows select `11.0.x` in `dotnet11`. Scoped Debug tests precede Release restore and block delivery on failure. | Pass (offline) |
 | TC-008 | B | Check the solution, README files, changelog, links, commands and approval records. | Keep two libraries, three test projects and the single runner. Explain the 10.x consumer path, 11.x prerequisites, SQL compatibility, the SqlClient 7 Entra extension and first release order. Keep .NET 10 results historical and record implementation and test reviews separately. | Pass |
 | TC-009 | P | Exercise success, failure, implicit null and failed data access. | Success retains its payload. Null becomes `Error.NullValues`. Failed `Data` throws `InvalidOperationException`. | Pass |
 | TC-010 | P | Compare errors by code and round-trip arrays with quoted and missing values. | Equality, null operators, `Code`, `Values`, nulls and array order match .NET 10. | Pass |
@@ -78,11 +78,11 @@ All cases are required and high priority. A negative test passes only when the i
 | TC-023 | S | Commit once, force rollback, then inject a transient failure on the first attempt. | Success writes once. Rollback preserves the original exception and no write. Retry uses two attempts and persists only row 9012. | Pass |
 | TC-024 | B | Compare public members and nullable annotations with .NET 10. Compile the documented ResultList, DI and query examples. | No unapproved contract difference. The `totalResults` named argument and documented API usage compile. | Pass |
 | TC-025 | G | Run all projects together and by CI scope. Inject missing TRX, zero tests, failed tests, skipped tests, missing attachment, missing coverage, 79.9%, one missing project report and unrelated coverage masking a low result. | Only attached reports from the current run count. Merge lines by source file and line per library. Each needs at least 80%. Exactly 80% passes. Reject all nine invalid cases. | Pass |
-| TC-026 | W | Simulate both builds on one push, publishing failures, conditional dispatch and an EF rerun. Inspect the commands and outputs. | Release build, publish and pack use the restored graph and version. Only production publishes to NuGet.org. Dispatch requires a successful build, successful or skipped NuGet publish and an explicit trigger. EF propagates HEAD to its log, tag or release and dispatch. | Pass |
+| TC-026 | W | Simulate both builds on one push, publishing failures, conditional dispatch and an EF rerun. Inspect the commands and outputs. | Release build, publish and pack use the restored graph and version. Only production publishes to NuGet.org. Dispatch forwards `github.sha` and requires a successful build, successful or skipped NuGet publish and an explicit trigger. | Pass (offline) |
 | TC-027 | P | Inspect GetResultWithoutData, the generic Result-returning OnBoth overload and the hash implementation. | The wrapper is `Result<Result>`. The generic OnBoth factory runs once on success. Failure skips it and propagates the original errors. Hash overrides match the baseline. | Pass |
 | TC-028 | S | Run the same six [baseline probes](../../tests/Poyraz.EntityFramework.Integration.Tests/BaselineCompatibilityTests.cs) on EF 10 and EF 11. | B1 returns ID 2 in one command. B2 GroupBy/SelectMany and B3 int/long/double throw `InvalidOperationException` before SQL. B4 unknown sort returns null without SQL. Report any difference. | Pass |
 | TC-029 | B, W | Inspect dependency graphs, NuGet audits, licenses, source repositories, reports, logs and package contents. | No new high or critical vulnerability, unapproved dependency or exposed credential. Record project, configuration, SDK, resolved versions, duration and source commit. | Pass |
-| TC-030 | W | After EF tests, supply a valid index with unsorted versions from different majors, including previews. Return a valid stable 11.x package. Configure a second feed with a newer stable version. | Download the highest stable 11.x by numeric components, validate its ZIP and proceed without delay. No requirement to match N or SHA. Restore EF Release from NuGet.org only. Confirm that the version in assets comes from the allowed feed. Primitives has no wait step. | Pass |
+| TC-030 | W | Inspect EF Release restore. In isolated local feeds, offer a newer stable Primitives package on the second feed. Repeat with the package absent from the first feed. | CI restores directly from NuGet.org only. The local equivalent selects the first feed's version and fails with NU1101 when it is missing. | Pass (local) |
 
 ## Edge Cases
 
@@ -94,7 +94,6 @@ All cases are required and high priority. A negative test passes only when the i
 | TC-E04 | U | Alternate DTO and entity pairs in both orders and in parallel. Exercise mapped sorts and search fallback. | Each pair resolves its own fields. Excluded and numeric fields stay out of the text search. | Pass |
 | TC-E05 | P | Try empty Combine and Ensure inputs, empty and `[Error.None]` failure arrays, null items and typed null equality. | Empty inputs throw `IndexOutOfRangeException`. Failure arrays retain identity and failure state. Both null cases throw `NullReferenceException`. | Pass |
 | TC-E06 | S | Search separately for `%` and `_` using SQL LIKE. | Both match IDs `[1,2,3,4]` with existing wildcard semantics. | Pass |
-| TC-E07 | W | Simulate no stable version, package 404, HTTP 503 and connection failure separately. Then expose a valid package. | Log delays and warn on transient errors. Back off with jitter. Retry only availability and run EF Release restore once after success. | Pass |
 
 ## Error Paths
 
@@ -106,10 +105,8 @@ All cases are required and high priority. A negative test passes only when the i
 | TC-ERR04 | U | Apply a date range to a string and try an unsupported range contract. | Both throw `InvalidOperationException` with `Unsupported property type.` | Pass |
 | TC-ERR05 | S | Request SingleAsync with zero and multiple matches and a RowGuid lookup on PlainRecord. | Each throws `InvalidOperationException`. Supported missing IDs still return null. | Pass |
 | TC-ERR06 | G, S | Force unavailable Docker via `-CheckDockerFailure` and check SQL version, compatibility and collation guards. | The inner run fails with no passes. Wrong SQL settings fail the fixture. No skips or substitute providers. Restore the Docker endpoint. | Pass |
-| TC-ERR07 | W | Submit missing, malformed or mismatched EF dispatch SHAs. Simulate duplicate tags, other API errors and failed publishing. | Reject invalid commits before build. Only a duplicate tag (422) at the same commit succeeds. Failed publishing blocks dispatch. | Pass |
+| TC-ERR07 | W | Simulate duplicate non-production tags, other API errors and failed publishing. | Accept a duplicate tag (422) only if it points to `context.sha`. Other API errors fail the step. Failed publishing blocks dispatch. | Pass (offline) |
 | TC-ERR08 | P, U | Pass null services or context. Raise a sentinel exception in callbacks on each applicable path. | `ArgumentNullException` identifies `serviceCollection` or `dbContext`. Invoked callbacks propagate the original exception. Skipped callbacks never run. | Pass |
-| TC-ERR09 | W | Test empty, 10.x-only and preview-only indexes, package 404 and request timeouts with a stable package already cached. Then rerun EF. | Stop within the five-minute probe budget inside the 15-minute EF job. No restore or delivery and no cache, project or prerelease fallback. Rerun EF alone with the original SHA and N. | Pass |
-| TC-ERR10 | W | Return 401, 403, invalid curl configuration, malformed JSON, multiple documents, invalid versions mixed with valid ones or a corrupt package. Separately fail restore. | Require one index with an array of normalized versions. Reject the entire malformed response before selection. Do not echo response bodies. Permanent errors and failed restore stop immediately without retries or delivery. | Pass |
 | TC-ERR11 | S | Force the parent set to change between split commands using the procedure below. | EF 11 propagates `DbQueryConcurrencyException` to the caller. No partial result, swallowed exception or Poyraz retry. Record the EF 10 outcome separately. | Pass |
 
 ### AC-11 approval
@@ -153,7 +150,7 @@ The run used SDK 11.0.101, EF Core, Relational and SqlServer 11.0.1, SqlClient 7
 - Both CI scopes passed. The runner accepted 80%, rejected nine invalid reports and failed as expected without Docker. A fixture copy rejected incorrect SQL compatibility, collation and server version values.
 - All six TC-028 outcomes and command counts matched .NET 10. All 230 public API entries matched, including nullability.
 - Local EF 11.0.49 and 11.0.49-preview both resolved their declared Primitives minimum of 11.0.37. Package hashes, both 11.x consumers and the 10.x control passed.
-- Offline checks covered 60 metadata combinations, eight tag cases, 96 dispatch combinations and 22 NuGet scenarios. EF rejected missing, malformed and mismatched SHAs. Only stable 11.x passed the assets check. No live publication or dispatch ran.
+- The simplified workflows passed 60 metadata combinations, eight non-production tag cases and 96 dispatch combinations offline. No live publication or dispatch ran.
 
 ### Reproduction
 
@@ -190,7 +187,7 @@ Match `TestCategory` values to the case IDs and compare TRX data rows and warnin
 - Approved design `DD-202612120345-poyraz-net11-yukseltmesi` (20261212)
 - [Poyraz .NET 10 test contract and historical results](net10-upgrade.md)
 - [EF Core 11 split-query behavior](https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-11.0/breaking-changes#split-queries-now-throw-when-concurrent-modifications-are-detected)
-- [NuGet version index and package downloads](https://learn.microsoft.com/en-us/nuget/api/package-base-address-resource)
+- [NuGet restore sources](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-restore#specify-feeds)
 - [.NET 11 restore and local package cache](https://learn.microsoft.com/en-us/dotnet/core/compatibility/sdk/11/restore-global-packages-folder-version-search)
 
 ## Revision History
@@ -201,3 +198,4 @@ Match `TestCategory` values to the case IDs and compare TRX data rows and warnin
 | 20261212 | workflow-tester | Phase 2 added the TC-ERR11 SQL test and verified all 48 cases. |
 | 20261212 | workflow-documenter | Recorded AC-11 acceptance, Phase 2 approval and the test review. |
 | 20261212 | workflow-developer | Clarified the Debug commands and verified TC-030 with two local feeds. |
+| 20261212 | workflow-developer | Restored branch checkout, updated Actions and retired the package polling cases TC-E07, TC-ERR09 and TC-ERR10. |

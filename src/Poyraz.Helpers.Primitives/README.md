@@ -2,7 +2,7 @@
 
 A .NET library implementing the **Result Pattern** for functional error handling. Instead of throwing exceptions for validation failures and domain rule violations, return a `Result` or `Result<T>` that explicitly represents success or failure.
 
-Version 10.x targets .NET 10. Keep the 8.x package line for applications remaining on .NET 8. Public Result and Error behavior is unchanged by this framework upgrade.
+Version 11.x targets .NET 11. Keep 10.x on .NET 10 and 8.x on .NET 8. Public Result and Error behavior is unchanged by this framework upgrade.
 
 ## API Reference
 

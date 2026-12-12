@@ -2,11 +2,11 @@
 
 Poyraz is a suite of .NET libraries for **functional error handling** and **Entity Framework Core abstractions**. It provides the Result Pattern for safe error propagation without exceptions, and clean Repository/UnitOfWork/Specification patterns for data access.
 
-## .NET 10 upgrade
+## .NET 11 upgrade
 
-The 10.x packages target `net10.0` and require .NET 10. EntityFramework uses EF Core `10.*`; use a compatible EF Core 10 provider in consuming applications. Applications remaining on .NET 8 should keep the 8.x packages.
+The 11.x packages target `net11.0`. EntityFramework requires a compatible EF Core 11 provider. See the [provider and split-query changes](src/Poyraz.EntityFramework/README.md#upgrading-to-11x). Applications on .NET 10 or .NET 8 should use the matching 10.x or 8.x packages.
 
-Use a .NET 10 SDK. Debug references the local Primitives project; Release restores Primitives `10.*` from a package feed. Automatic packaging and `LangVersion=latest` are retained.
+Use the .NET 11 SDK. Debug references the local Primitives project. Release restores stable Primitives `11.*`, including for preview builds. Automatic packaging and `LangVersion=latest` are retained.
 
 ```pwsh
 dotnet restore Poyraz.sln -p:Configuration=Debug
@@ -16,7 +16,9 @@ pwsh ./tools/verify-net10-upgrade.ps1 -CheckGateFailures
 
 The test command requires Docker and runs SQL Server 2022 with compatibility level 160. It writes TRX and Cobertura reports under `artifacts/test-results` and requires at least 80% line coverage in each library. Use `-Scope Primitives` to run only the Primitives unit tests.
 
-Both existing workflows retain their channels and independent `10.0.${GITHUB_RUN_NUMBER}` counters. Before the first EntityFramework Release build, publish a stable Primitives 10.x package (or supply one through a local feed). No particular patch is required. Preview EntityFramework builds also consume stable Primitives; the generated package records the dependency version selected at restore. See the [test contract](docs/test-cases/net10-upgrade.md) for migration checks and results.
+Both workflows retain their channels and independent `11.0.${GITHUB_RUN_NUMBER}` counters. If the first EntityFramework Release build runs before stable Primitives 11.x is available on a configured feed, rerun it after publication.
+
+For local Release validation, pack Primitives into a temporary feed and restore each configuration separately. See the [.NET 11 test contract](docs/test-cases/net11-upgrade.md) and [.NET 10 baseline](docs/test-cases/net10-upgrade.md).
 
 ## Packages
 

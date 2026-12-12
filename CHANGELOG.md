@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased — .NET 10
+## Unreleased — .NET 11
+
+- Both libraries and all three test projects target `net11.0`. EntityFramework uses EF Core `11.*`.
+- Split queries can now throw `DbQueryConcurrencyException` when concurrent changes leave related rows without a matching parent. See the [upgrade notes](src/Poyraz.EntityFramework/README.md#upgrading-to-11x).
+- Both workflows use the .NET 11 SDK and updated GitHub Actions while retaining their independent counters.
+
+## .NET 10
 
 - Target .NET 10 in both libraries and update Entity Framework Core references from `8.*` to `10.*`.
 - Retain automatic packaging, Debug project / Release package references, both workflows and their independent run counters. Release Primitives uses `10.*`; CI selects the .NET 10 SDK line.

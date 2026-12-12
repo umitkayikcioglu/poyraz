@@ -1,3 +1,19 @@
+# Poyraz .NET 11 upgrade
+
+## Review and results — 20261212
+
+- [x] Upgrade both libraries and all three test projects. Debug and Release each passed 152 tests with zero skips in [Phase 2](../docs/test-cases/net11-upgrade.md).
+- [x] Record user approval of [AC-11](../docs/test-cases/net11-upgrade.md#ac-11-approval), Phase 2 and the test review.
+
+## PR #7 follow-up
+
+- [x] Preserve the original README examples and .NET 10 history. Correct the provider, grouping and CI instructions.
+- [x] Restore the original checkout, tag and dispatch behavior in both workflows.
+- [x] Update GitHub Actions and preserve the existing restore commands without polling or jq.
+- [x] Verify the workflow changes and align the test contract.
+
+Both workflows passed the offline checks. With both local feeds configured, EF Release selected 11.0.38 from the second feed.
+
 # Poyraz .NET 10 — Review cleanup
 
 Scope: remove the two one-off verification scripts and their documentation commands; simplify test configuration while preserving useful coverage. Existing YAMLs, counters, production project references and automatic packaging remain unchanged.

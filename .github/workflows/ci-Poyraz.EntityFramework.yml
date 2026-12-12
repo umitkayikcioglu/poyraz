@@ -160,7 +160,7 @@ jobs:
           if-no-files-found: error
 
       - name: Restore
-        run: dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version --source https://api.nuget.org/v3/index.json
+        run: dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version
 
       - name: Build
         run: dotnet build $projectFile --configuration $buildConfiguration --no-restore -p:Version=$version

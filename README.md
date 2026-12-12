@@ -16,7 +16,7 @@ pwsh ./tools/verify-net10-upgrade.ps1 -CheckGateFailures
 
 The test command requires Docker and runs SQL Server 2022 with compatibility level 160. It writes TRX and Cobertura reports under `artifacts/test-results` and requires at least 80% line coverage in each library. Use `-Scope Primitives` to run only the Primitives unit tests.
 
-Both workflows retain their channels and independent `11.0.${GITHUB_RUN_NUMBER}` counters. EntityFramework restores Release dependencies only from NuGet.org. If the first build runs before stable Primitives 11.x is available there, rerun EntityFramework after publication.
+Both workflows retain their channels and independent `11.0.${GITHUB_RUN_NUMBER}` counters. If the first EntityFramework Release build runs before stable Primitives 11.x is available on a configured feed, rerun it after publication.
 
 For local Release validation, pack Primitives into a temporary feed and restore each configuration separately. See the [.NET 11 test contract](docs/test-cases/net11-upgrade.md) and [.NET 10 baseline](docs/test-cases/net10-upgrade.md).
 

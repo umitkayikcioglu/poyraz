@@ -22,7 +22,7 @@ The 45 active cases cover 12 acceptance criteria. They include the 43 cases from
 | AC-04 | Preserve the two workflows, channels, permissions and publishing sequence. | TC-006, TC-007, TC-026, TC-ERR07 | YAML comparison and simulated events |
 | AC-05 | Continue each independent run counter without reset or offset. | TC-006, TC-026 | Versions for distinct runs and reruns |
 | AC-06 | Use stable SDK 11 and floating package versions. | TC-001, TC-002, TC-007, TC-029 | SDK logs, project references and resolved dependency versions |
-| AC-07 | Restore stable Primitives `11.*` from NuGet.org only in EF Release CI. | TC-005, TC-026, TC-030 | Restore command and isolated two-feed results |
+| AC-07 | Restore stable Primitives `11.*` from the configured NuGet sources in EF Release CI. | TC-005, TC-026, TC-030 | Restore command and isolated two-feed results |
 | AC-08 | Build the solution in Debug and Release without new warnings or NU1603. | TC-003, TC-004, TC-005 | Debug and Release logs, assets and nuspec |
 | AC-09 | Pass all 151 existing tests and the new split-query test in both configurations. | TC-003, TC-009–023, TC-025, TC-027–028, TC-E01–06, TC-ERR01–06, TC-ERR08, TC-ERR11 | Per-project test identities and TRX outcomes |
 | AC-10 | Enforce at least 80% line coverage independently for each library. | TC-025 | Debug Cobertura union and nine negative checks |
@@ -82,7 +82,7 @@ All cases are required and high priority. A negative test passes only when the i
 | TC-027 | P | Inspect GetResultWithoutData, the generic Result-returning OnBoth overload and the hash implementation. | The wrapper is `Result<Result>`. The generic OnBoth factory runs once on success. Failure skips it and propagates the original errors. Hash overrides match the baseline. | Pass |
 | TC-028 | S | Run the same six [baseline probes](../../tests/Poyraz.EntityFramework.Integration.Tests/BaselineCompatibilityTests.cs) on EF 10 and EF 11. | B1 returns ID 2 in one command. B2 GroupBy/SelectMany and B3 int/long/double throw `InvalidOperationException` before SQL. B4 unknown sort returns null without SQL. Report any difference. | Pass |
 | TC-029 | B, W | Inspect dependency graphs, NuGet audits, licenses, source repositories, reports, logs and package contents. | No new high or critical vulnerability, unapproved dependency or exposed credential. Record project, configuration, SDK, resolved versions, duration and source commit. | Pass |
-| TC-030 | W | Inspect EF Release restore. In isolated local feeds, offer a newer stable Primitives package on the second feed. Repeat with the package absent from the first feed. | CI restores directly from NuGet.org only. The local equivalent selects the first feed's version and fails with NU1101 when it is missing. | Pass (local) |
+| TC-030 | W | Compare EF Release restore with the .NET 10 baseline. Configure two local feeds with a newer stable Primitives 11.x package on the second feed. | The restore command keeps the configured sources. With an empty cache, NuGet selects the newer matching version from the second feed. | Pass (local) |
 
 ## Edge Cases
 

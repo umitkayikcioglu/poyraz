@@ -11,4 +11,4 @@
 - Adding tests to a solution requires checking the full Debug and Release graphs. Test references must respect the production project's configuration-dependent dependency selection.
 - Preserve working examples during upgrades. Limit README edits to compatibility notes and verified corrections.
 - Keep existing checkout, tagging and dispatch behavior during SDK upgrades. Use NuGet restore directly unless a separate availability check is requested.
-- Verify source restrictions with a newer version on a second feed.
+- Preserve configured NuGet sources during upgrades. Verify floating versions with a newer package on a second feed.

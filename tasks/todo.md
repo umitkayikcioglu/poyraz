@@ -9,10 +9,10 @@
 
 - [x] Preserve the original README examples and .NET 10 history. Correct the provider, grouping and CI instructions.
 - [x] Restore the original checkout, tag and dispatch behavior in both workflows.
-- [x] Update GitHub Actions and restore EF Release directly from NuGet.org without polling or jq.
+- [x] Update GitHub Actions and preserve the existing restore commands without polling or jq.
 - [x] Verify the workflow changes and align the test contract.
 
-Both workflows passed the offline checks. EF Release selected 11.0.37 from the allowed local feed and ignored 11.0.38 on the second feed. NuGet.org returned NU1102 because stable Primitives 11.x was not yet published.
+Both workflows passed the offline checks. With both local feeds configured, EF Release selected 11.0.38 from the second feed.
 
 # Poyraz .NET 10 — Review cleanup
 

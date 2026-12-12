@@ -4,7 +4,7 @@
 
 - Both libraries and all three test projects target `net11.0`. EntityFramework uses EF Core `11.*`.
 - Split queries can now throw `DbQueryConcurrencyException` when concurrent changes leave related rows without a matching parent. See the [upgrade notes](src/Poyraz.EntityFramework/README.md#upgrading-to-11x).
-- Both workflows use the .NET 11 SDK and updated GitHub Actions while retaining their independent counters. EntityFramework restores Release dependencies only from NuGet.org.
+- Both workflows use the .NET 11 SDK and updated GitHub Actions while retaining their independent counters.
 
 ## .NET 10
 

@@ -1,152 +1,284 @@
 # Poyraz.EntityFramework
 
-Use `IUnitOfWork` to share an EF Core context across repositories. Specifications describe reusable queries. Query extensions add filtering, sorting and pagination.
+Clean abstractions over Entity Framework Core: generic Repository, UnitOfWork, Specification pattern, dynamic query-string-based sorting/searching/pagination, and date range filtering.
 
 ## Upgrading to 11.x
 
-Use .NET 11 and an EF Core 11 provider. The package declares the stable Primitives 11.x version used at build time as its minimum dependency. For .NET 10, stay on Poyraz 10.x and EF Core 10.
+Version 11.x targets .NET 11 and requires an EF Core 11 provider. Release builds use stable `Poyraz.Helpers.Primitives` `11.*` and record the resolved version as the dependency minimum. Keep 10.x on .NET 10 and 8.x on .NET 8.
 
-- **Split queries** can throw `DbQueryConcurrencyException` if a concurrent write leaves a related row without a matching parent between queries. EF Core 10 could return an incomplete collection in this case. Poyraz propagates the exception and leaves retry decisions to the caller.
-- **SQL Server** defaults to compatibility level 160 in the [EF Core 11 provider](https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-11.0/breaking-changes). Configure the provider to match the database if its level is lower.
-- **Microsoft Entra authentication** with SqlClient 7 requires `Microsoft.Data.SqlClient.Extensions.Azure`.
+- For SQL Server, install `Microsoft.EntityFrameworkCore.SqlServer` 11.x separately. The [EF Core 11 provider](https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-11.0/breaking-changes) defaults to compatibility level 160. Configure a lower level if your database requires it.
+- Microsoft Entra authentication with SqlClient 7 requires `Microsoft.Data.SqlClient.Extensions.Azure`.
+- Split queries can throw `DbQueryConcurrencyException` when a concurrent write prevents matching related rows to their parents. EF Core 10 could return an incomplete collection. Poyraz propagates the exception and leaves recovery to the caller.
 
-## Register a context
+## Features
 
-The examples use the SQL Server provider. Call `AddStore` at startup with the application's service collection and connection string. `AddUnitOfWork` registers a scoped `IUnitOfWork`.
+- **`IEntity`** / **`IEntityWithExternalId`** / **`ISimpleAuditable`** — Entity marker interfaces (`long Id`, `Guid RowGuid`, `DateTime CreatedAt`).
+- **`IRepository<TEntity>`** — Generic CRUD (`Add`, `AddRange`, `Remove`, `RemoveRange`, `Update`), querying (`Find`, `FindAsync`, `FindByIdAsync`, `FindByRowGuidAsync`, `SingleAsync`, `AsQueryable`), and counting (`Count`, `CountExcludePagingParameter`, `Contains`).
+- **`IUnitOfWork`** — Scoped transaction management (`SaveChangesAsync`), centralized repository access (`Repository<TEntity>()`), and `GetId<TEntity>(Guid?)` for RowGuid-to-Id resolution.
+- **`Specification<TEntity>`** — Encapsulate query criteria, includes, ordering, grouping, and paging in reusable classes.
+- **`QueryableExtensions`** — `ApplyQueryStringParametersAsync` for dynamic search+sort+page returning `ResultList<TDto>`, `ApplyRangeFilter` for date bounds, and `ApplySpecification` for manual spec evaluation.
+- **`ResilientTransaction`** — EF Core resiliency-aware explicit transaction wrapper.
+- **`SortEntityFieldAttribute`** / **`NonSearchAttribute`** — Attributes to control DTO-to-Entity property mapping for dynamic sorting and searching.
+
+## Usage Guide
+
+### 1. Dependency Injection Setup
+
+Register UnitOfWork for your `DbContext` in `Program.cs` or `Startup.cs`:
 
 ```csharp
-using System;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Poyraz.EntityFramework;
-using Poyraz.EntityFramework.Abstractions;
-using Poyraz.EntityFramework.Attributes;
-using Poyraz.EntityFramework.Specifications;
-using Poyraz.EntityFramework.Utilities;
-using Poyraz.Helpers.Primitives;
 
-public static class StoreServices
-{
-    public static void AddStore(IServiceCollection services, string connectionString)
-    {
-        services.AddDbContext<StoreContext>(options => options.UseSqlServer(connectionString));
-        services.AddUnitOfWork<StoreContext>();
-    }
-}
-
-public sealed class StoreContext(DbContextOptions<StoreContext> options) : DbContext(options)
-{
-    public DbSet<Product> Products => Set<Product>();
-}
+builder.Services.AddUnitOfWork<MyDbContext>();
 ```
 
-## Define entities
+This registers `IUnitOfWork` as scoped, backed by `UnitOfWork<MyDbContext>`.
 
-`IEntity` requires a `long Id`. Use `IEntityWithExternalId` for `FindByRowGuidAsync` and `GetId<TEntity>`. Implement `ISimpleAuditable` to use `CreatedAt` for default sorting.
+### 2. Defining Entities
+
+Entities must implement `IEntity` (requires `long Id { get; }`). Optional interfaces:
+- `IEntityWithExternalId` adds `Guid RowGuid { get; }` for external/public identifiers.
+- `ISimpleAuditable` adds `DateTime CreatedAt { get; }` (used as default sort when no ordering is specified).
 
 ```csharp
+using Poyraz.EntityFramework.Abstractions;
+
 public class Product : IEntityWithExternalId, ISimpleAuditable
 {
     public long Id { get; set; }
     public Guid RowGuid { get; set; }
-    public string Name { get; set; } = "";
-    public string InternalCode { get; set; } = "";
+    public string Name { get; set; }
+    public string Description { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
-    public required Category Category { get; set; }
-}
-
-public class Category : IEntity
-{
-    public long Id { get; set; }
-    public string Name { get; set; } = "";
+    public Category Category { get; set; }
 }
 ```
 
-## Query and save
+### 3. Specifications
 
-A specification combines a filter, ordering and includes. `Find` returns an `IQueryable<TEntity>`. You can also call `ApplySpecification` on an existing query.
+Encapsulate query logic in reusable classes. The `Criteria` (Where expression) goes into the base constructor. Use protected methods for ordering, includes, and paging.
 
 ```csharp
-public sealed class ActiveProducts : Specification<Product>
+using Poyraz.EntityFramework.Specifications;
+
+// Simple specification — filter + order
+public class ActiveProductsSpec : Specification<Product>
 {
-    public ActiveProducts() : base(p => p.IsActive)
+    public ActiveProductsSpec()
+        : base(p => p.IsActive)      // Criteria = Where clause
     {
-        ApplyOrderBy(p => p.Name);
-        AddInclude(p => p.Category);
+        ApplyOrderBy(p => p.Name);   // ORDER BY Name ASC
+        AddInclude(p => p.Category); // Include navigation property
     }
 }
 
-public sealed class ProductService(IUnitOfWork unitOfWork)
+// Specification with paging
+public class ProductPageSpec : Specification<Product>
 {
-    private readonly IRepository<Product> products = unitOfWork.Repository<Product>();
-
-    public Task<List<Product>> ListAsync(CancellationToken token) =>
-        products.Find(new ActiveProducts()).ToListAsync(token);
-
-    public async Task<Product?> GetAsync(Guid rowGuid, CancellationToken token) =>
-        await products.FindByRowGuidAsync(rowGuid, token);
-
-    public async Task CreateAsync(Product product, CancellationToken token)
+    public ProductPageSpec(int page, int pageSize)
+        : base(p => p.IsActive)
     {
-        products.Add(product);
-        await unitOfWork.SaveChangesAsync(token);
+        ApplyOrderByDescending(p => p.CreatedAt);
+        ApplyPaging(skip: (page - 1) * pageSize, take: pageSize);
+    }
+}
+
+// Specification with dynamic QueryString parameters (sorting, searching, paging from API request)
+public class ProductQuerySpec : Specification<Product>
+{
+    public ProductQuerySpec(QueryStringParameters queryParams)
+        : base(null)  // null criteria = no Where filter
+    {
+        // Automatically maps DTO property names to Entity properties for sort/search,
+        // applies Skip/Take from queryParams.PageNumber & PageSize,
+        // and builds full-text search expressions from queryParams.Search/FullTextSearch
+        ApplyQueryStringParameters<ProductDto>(queryParams);
     }
 }
 ```
 
-| Task | API |
+#### Available Specification Methods
+
+| Method | Description |
 |---|---|
-| Look up a row | `FindByIdAsync` for the primary key, `FindAsync` for a predicate, `SingleAsync` for exactly one match |
-| Change rows | `Add`, `AddRange`, `Update`, `Remove`, `RemoveRange`, then `SaveChangesAsync` |
-| Order or group a specification | `ApplyOrderBy`, `ApplyOrderByDescending`, `ApplyGroupBy` |
-| Load related rows | `AddInclude` accepts an expression or path. Set `IsSplitQuery = true` inside a specification to split the query. |
-| Page a specification | `ApplyPaging(skip, take)` or `ApplyQueryStringParameters<TDto>`. Call `UndoPaging()` to clear paging. |
-| Check matches | `Contains` or `Count`. `CountExcludePagingParameter` removes paging from the supplied specification. |
+| `base(criteria)` | Constructor — sets the Where expression (`Expression<Func<TEntity, bool>>`) |
+| `ApplyOrderBy(expr)` | ORDER BY ascending |
+| `ApplyOrderByDescending(expr)` | ORDER BY descending |
+| `AddInclude(expr)` | Eager-load a navigation property (expression) |
+| `AddInclude(string)` | Eager-load via string path (for nested includes) |
+| `ApplyPaging(skip, take)` | Enable Skip/Take pagination |
+| `UndoPaging()` | Disable pagination (useful with `CountExcludePagingParameter`) |
+| `ApplyGroupBy(expr)` | The current `GroupBy` and `SelectMany` combination fails SQL translation on SQL Server with EF Core 10 and 11. |
+| `ApplyQueryStringParameters<TDto>(params)` | Dynamic sort/search/page from a `QueryStringParameters` object |
 
-## Filter, sort and page
+### 4. UnitOfWork and Repository Usage
 
-`ApplyRangeFilter` accepts inclusive bounds. Use `DateRange` for `DateOnly` or `DateTime` and `NumberRange` for `decimal`. Nullable selectors are supported. For `DateTime`, Poyraz converts the start and end of each Istanbul calendar day to UTC.
+Inject `IUnitOfWork`. It provides `Repository<TEntity>()` to get a repository for any entity and `SaveChangesAsync()` to persist all tracked changes.
 
 ```csharp
-public sealed class ProductDto
+using Poyraz.EntityFramework.Abstractions;
+using Microsoft.EntityFrameworkCore;
+
+public class ProductService
 {
-    public long Id { get; set; }
-    public string Name { get; set; } = "";
+    private readonly IUnitOfWork _unitOfWork;
 
-    [SortEntityField<Category>(nameof(Category.Name))]
-    public string CategoryName { get; set; } = "";
+    public ProductService(IUnitOfWork unitOfWork)
+    {
+        _unitOfWork = unitOfWork;
+    }
 
-    [NonSearch]
-    public string InternalCode { get; set; } = "";
-}
+    // Query with specification — Find() returns IQueryable<T>
+    public async Task<List<Product>> GetActiveProductsAsync()
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        var spec = new ActiveProductsSpec();
+        return await repo.Find(spec).ToListAsync();
+    }
 
-public sealed class ProductSearch(IUnitOfWork unitOfWork)
-{
-    public Task<ResultList<ProductDto>> SearchAsync(
-        DateRange dates, QueryStringParameters parameters, CancellationToken token) =>
-        unitOfWork.Repository<Product>().AsQueryable()
-            .ApplyRangeFilter(dates, p => p.CreatedAt)
-            .ApplyQueryStringParametersAsync<Product, ProductDto>(
-                parameters,
-                p => new ProductDto
-                {
-                    Id = p.Id,
-                    Name = p.Name,
-                    CategoryName = p.Category.Name,
-                    InternalCode = p.InternalCode
-                },
-                cancellationToken: token);
+    // Direct query with predicate
+    public async Task<Product> GetByNameAsync(string name)
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        return await repo.FindAsync(p => p.Name == name);
+    }
+
+    // Find by Id
+    public async Task<Product> GetByIdAsync(long id)
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        return await repo.FindByIdAsync(id);
+    }
+
+    // Find by external Guid (entity must implement IEntityWithExternalId)
+    public async Task<Product> GetByRowGuidAsync(Guid rowGuid)
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        return await repo.FindByRowGuidAsync(rowGuid);
+    }
+
+    // CRUD operations — Add, Update, Remove + SaveChangesAsync
+    public async Task CreateProductAsync(Product product)
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        repo.Add(product);
+        await _unitOfWork.SaveChangesAsync();
+    }
+
+    public async Task UpdateProductAsync(Product product)
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        repo.Update(product);   // Attaches and marks as Modified
+        await _unitOfWork.SaveChangesAsync();
+    }
+
+    public async Task DeleteProductAsync(Product product)
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        repo.Remove(product);
+        await _unitOfWork.SaveChangesAsync();
+    }
+
+    // Count with specification (excludes paging for total count)
+    public int GetTotalActiveCount()
+    {
+        var repo = _unitOfWork.Repository<Product>();
+        var spec = new ActiveProductsSpec();
+        return repo.CountExcludePagingParameter(spec);
+    }
+
+    // Resolve long Id from Guid
+    public long? ResolveProductId(Guid? rowGuid)
+    {
+        return _unitOfWork.GetId<Product>(rowGuid);
+    }
 }
 ```
 
-- `PageNumber` starts at 1. The default page size is 20 and the default maximum is 100. `TotalResults` counts matches before paging.
-- Pass DTO field names in `OrderBy`, for example `"categoryName asc,id desc"`. The attribute maps `CategoryName` to `Category.Name`. Direct dotted paths in `OrderBy` are rejected.
-- `FullTextSearch` searches mapped string fields using SQL `LIKE`. `[NonSearch]` excludes a field. When both `FullTextSearch` and explicit `searchFields` are absent, `Search` supplies the term.
+### 5. QueryableExtensions — Dynamic Search, Sort, Page
 
-## Transactions
+#### `ApplyQueryStringParametersAsync`
 
-Use `ResilientTransaction.New(context).ExecuteAsync(action)` to run multiple operations in one explicit transaction. The EF execution strategy can retry the entire action. Keep its database operations on the same context and make the action safe to repeat.
+Builds a full pipeline from an `IQueryable<TEntity>`: applies search via `EF.Functions.Like`, sorts, pages, projects to DTO, and returns a `ResultList<TDto>` with total count.
+
+```csharp
+public async Task<ResultList<ProductDto>> GetProductsAsync(QueryStringParameters queryParams)
+{
+    var query = _unitOfWork.Repository<Product>().AsQueryable();
+
+    // Optional: specify which entity string properties to search on with EF.Functions.Like
+    var searchFields = new List<Expression<Func<Product, string>>>
+    {
+        p => p.Name,
+        p => p.Description
+    };
+
+    // Executes: search filter → CountAsync → sort → Skip/Take → Select projection → ToArrayAsync
+    // Returns ResultList<ProductDto> with Items, TotalResults, ResultsPerPage
+    return await query.ApplyQueryStringParametersAsync<Product, ProductDto>(
+        queryStringParameters: queryParams,
+        projection: p => new ProductDto { Id = p.Id, Name = p.Name, Description = p.Description },
+        searchFields: searchFields
+    );
+}
+```
+
+`QueryStringParameters` properties:
+- `PageNumber` (default 1), `PageSize` (default/max capped)
+- `OrderBy` — e.g. `"name desc,createdAt"` (comma-separated, supports `asc`/`desc`)
+- `Search` — simple search term
+- `FullTextSearch` — full-text search term
+
+#### `ApplyRangeFilter`
+
+Filter an `IQueryable` by a date range. Supports `DateTime`, `DateTime?`, `DateOnly`, and `DateOnly?` properties.
+
+```csharp
+var range = new DateRange
+{
+    Start = new DateOnly(2025, 1, 1),
+    End = new DateOnly(2025, 12, 31)
+};
+
+var query = _unitOfWork.Repository<Product>().AsQueryable();
+query = query.ApplyRangeFilter(range, p => p.CreatedAt);
+// DateTime bounds cover the full Istanbul calendar days, converted to UTC.
+```
+
+### 6. DTO Sort/Search Mapping Attributes
+
+Use `SortEntityFieldAttribute` on DTO properties to map to different entity property names for sorting and searching. Use `NonSearchAttribute` to exclude a property from full-text search.
+
+```csharp
+public class ProductDto
+{
+    public long Id { get; set; }
+    public string Name { get; set; }
+    public string Description { get; set; }
+
+    // When API sends "?orderBy=categoryName", sort by Category.Name on the entity
+    [SortEntityField<Category>(nameof(Category.Name))]
+    public string CategoryName { get; set; }
+
+    // Exclude from full-text search
+    [NonSearch]
+    public string InternalCode { get; set; }
+}
+```
+
+### 7. ResilientTransaction
+
+For explicit transactions with EF Core resiliency strategies:
+
+```csharp
+await ResilientTransaction.New(_dbContext).ExecuteAsync(async () =>
+{
+    _dbContext.Products.Add(product);
+    await _dbContext.SaveChangesAsync();
+
+    _dbContext.AuditLogs.Add(log);
+    await _dbContext.SaveChangesAsync();
+    // Both operations commit together or roll back together
+});
+```

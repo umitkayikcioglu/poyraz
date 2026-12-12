@@ -7,7 +7,7 @@
 | Feature | Both libraries and all three existing test projects on `net11.0` |
 | Last Updated | 20261212 |
 | Created | 20261212 |
-| Status | Approved on 20261212. Implementation and test reviews both passed. |
+| Status | Phase 2 results and test review approved on 20261212. |
 | Author | workflow-tester |
 
 The 48 cases cover 12 acceptance criteria. They include the 43 cases from the .NET 10 baseline and five new cases for package availability and split queries. A case can cover multiple MSTest results or a workflow check.
@@ -82,7 +82,7 @@ All cases are required and high priority. A negative test passes only when the i
 | TC-027 | P | Inspect GetResultWithoutData, the generic Result-returning OnBoth overload and the hash implementation. | The wrapper is `Result<Result>`. The generic OnBoth factory runs once on success. Failure skips it and propagates the original errors. Hash overrides match the baseline. | Pass |
 | TC-028 | S | Run the same six [baseline probes](../../tests/Poyraz.EntityFramework.Integration.Tests/BaselineCompatibilityTests.cs) on EF 10 and EF 11. | B1 returns ID 2 in one command. B2 GroupBy/SelectMany and B3 int/long/double throw `InvalidOperationException` before SQL. B4 unknown sort returns null without SQL. Report any difference. | Pass |
 | TC-029 | B, W | Inspect dependency graphs, NuGet audits, licenses, source repositories, reports, logs and package contents. | No new high or critical vulnerability, unapproved dependency or exposed credential. Record project, configuration, SDK, resolved versions, duration and source commit. | Pass |
-| TC-030 | W | After EF tests, supply a valid index with unsorted versions from different majors, including previews. Return a valid stable 11.x package. | Download the highest stable 11.x by numeric components, validate its ZIP and proceed without delay. No requirement to match N or SHA. Verify the resolved stable dependency in assets. Primitives has no wait step. | Pass |
+| TC-030 | W | After EF tests, supply a valid index with unsorted versions from different majors, including previews. Return a valid stable 11.x package. Configure a second feed with a newer stable version. | Download the highest stable 11.x by numeric components, validate its ZIP and proceed without delay. No requirement to match N or SHA. Restore EF Release from NuGet.org only. Confirm that the version in assets comes from the allowed feed. Primitives has no wait step. | Pass |
 
 ## Edge Cases
 
@@ -175,7 +175,14 @@ dotnet build Poyraz.sln -c Release -t:Rebuild --no-restore
 dotnet test Poyraz.sln -c Release --no-build --no-restore --logger trx
 ```
 
-Repeat the Debug runner with `-Scope Primitives -CheckGateFailures` and `-Scope EntityFramework -CheckGateFailures` in fresh shells. Match `TestCategory` values to the case IDs and compare TRX data rows and warnings with the baseline.
+Run the CI scopes with the original package cache in a fresh shell. Each command restores its own Debug dependencies.
+
+```powershell
+pwsh -NoProfile -File ./tools/verify-net10-upgrade.ps1 -Scope Primitives -CheckGateFailures
+pwsh -NoProfile -File ./tools/verify-net10-upgrade.ps1 -Scope EntityFramework -CheckGateFailures
+```
+
+Match `TestCategory` values to the case IDs and compare TRX data rows and warnings with the baseline.
 
 ## References
 
@@ -192,4 +199,5 @@ Repeat the Debug runner with `-Scope Primitives -CheckGateFailures` and `-Scope 
 |---|---|---|
 | 20261212 | workflow-tester | Phase 1 mapped 12 criteria to 48 cases. |
 | 20261212 | workflow-tester | Phase 2 added the TC-ERR11 SQL test and verified all 48 cases. |
-| 20261212 | workflow-documenter | Recorded AC-11 acceptance, Phase 2 approval and the final review. |
+| 20261212 | workflow-documenter | Recorded AC-11 acceptance, Phase 2 approval and the test review. |
+| 20261212 | workflow-developer | Clarified the Debug commands and verified TC-030 with two local feeds. |

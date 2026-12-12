@@ -1,79 +1,253 @@
 # Poyraz.Helpers.Primitives
 
-Use `Result` for operations that only report success or failure, `Result<T>` for a return value and `ResultList<TItem>` for paged data.
+A .NET library implementing the **Result Pattern** for functional error handling. Instead of throwing exceptions for validation failures and domain rule violations, return a `Result` or `Result<T>` that explicitly represents success or failure.
 
-Version 11.x targets .NET 11. Use 10.x on .NET 10 and 8.x on .NET 8.
+Version 11.x targets .NET 11. Keep 10.x on .NET 10 and 8.x on .NET 8. Public Result and Error behavior is unchanged by this framework upgrade.
 
-## Return and consume a result
+## API Reference
+
+### `Error`
+
+Represents a domain or validation problem with a `Code` and optional `Values`.
+The first constructor argument is stored in `Code`. Additional arguments are stored in
+`Values` for the numbered placeholders in a composite format string; they are not a
+separate description or message. `Error` stores these fields without formatting or translating them.
+
+Use a complete message when the consumer displays errors directly. Use a message key only
+when the consuming application explicitly resolves that key. The language belongs to the
+consuming application's contract; for example, Midgard returns Turkish messages directly
+and does not rely on UI translation.
 
 ```csharp
-using System;
 using Poyraz.Helpers.Primitives;
 
-static Result<string> ValidateName(string? name) =>
-    Result.Create(name)
-        .Ensure(value => !string.IsNullOrWhiteSpace(value), new Error("Name.Empty"))
-        .Map(value => value.Trim());
+// Built-in errors
+Error.None;                     // No error (used internally for success)
+Error.NullValues;               // "Error.NullValue" - used when a value is null
 
-var result = ValidateName("  Ada  ");
-if (result.IsSuccess)
-    Console.WriteLine(result.Data);
-else
-    Console.WriteLine(result.ErrorSerialize());
+// Complete message: no formatting arguments
+var err = new Error("The user was not found.");
+
+// Composite format string and its arguments (params object[])
+var err2 = new Error("User {0} was not found.", 42);
+var err3 = new Error("Age must be between {0} and {1}.", 1, 150);
+// err3.Code   == "Age must be between {0} and {1}."
+// err3.Values == ["1", "150"]
+
+// Formatting, when needed, is performed by the consumer
+string message = string.Format(err3.Code, err3.Values);
+
+// Implicit conversion returns Code unchanged; it does not apply Values
+string template = err3; // "Age must be between {0} and {1}."
 ```
 
-Read `Data` only after checking `IsSuccess`. Accessing it on failure throws `InvalidOperationException`.
+Do not write `new Error("User.NotFound", "The user was not found.")` expecting a
+code-and-description pair. The second string is placed in `Values`; it is not a description,
+and a consumer that displays `Code` will still display `User.NotFound`.
 
-| Operation | Behavior |
-|---|---|
-| `Result.Success()` or `Result.Success(value)` | Return success with or without a value. |
-| `Result.Failure(error)` or `Result.Failure<T>(errors)` | Return a failure with a message, an `Error` or an array of errors. |
-| `Result.Create<T>(value)` or implicit conversion to `Result<T>` | A null value produces `Error.NullValues`. |
-| `Result.Ensure(value, ...)` | Evaluate every supplied predicate and collect errors in order. |
-| `Result.Combine(first, second)` | Return the first value on success or collect errors on failure. |
+### `Result` (no data)
 
-## Errors and JSON
-
-`Error.Code` stores the first argument unchanged. It can be a message, a key your application resolves or a composite format string. Additional arguments populate `Values` as strings. The caller formats or translates the message.
+Use when an operation returns no value (like `void`).
 
 ```csharp
-var error = new Error("User {0} was not found.", 42);
-string template = error;                              // User {0} was not found.
-string message = string.Format(template, error.Values); // User 42 was not found.
+// Success
+Result.Success();
 
-string json = Result.Failure(error).ErrorSerialize();
+// Failure — single error
+Result.Failure(new Error("Order.InvalidState"));
+
+// Failure — multiple errors
+Result.Failure(new Error[] { error1, error2 });
+```
+
+### `Result<T>` (with data)
+
+Use when an operation returns a value. Inherits from `Result`.
+
+```csharp
+// Explicit success
+Result.Success(myUser);         // Result<User>
+
+// Explicit failure
+Result.Failure<User>(new Error("User.NotFound"));
+Result.Failure<User>(new Error[] { error1, error2 });
+
+// Create from nullable — returns Failure(Error.NullValues) if null
+Result.Create<User>(maybeNull);
+
+// IMPLICIT CONVERSION: any non-null T automatically becomes Result<T> success
+public Result<User> GetUser()
+{
+    var user = _repo.Find(1);
+    return user; // implicitly wraps in Result.Success(user), or Failure if null
+}
+```
+
+#### Consuming a Result
+
+**Important:** Always check `IsSuccess` or `IsFailure` before accessing `Data`. Accessing `Data` on a failure throws `InvalidOperationException`.
+
+```csharp
+var result = GetUser(1);
+
+if (result.IsFailure)
+{
+    // result.Errors is Error[] — iterate or serialize
+    return BadRequest(result.Errors);
+}
+
+User user = result.Data; // safe here
+```
+
+### `Result.Ensure` — Validation
+
+Validate a value against one or more predicates, collecting all errors.
+
+```csharp
+// Single predicate, single error
+Result<int> validated = Result.Ensure(
+    age,
+    v => v >= 0,
+    new Error("Age cannot be negative.")
+);
+
+// Multiple predicates — all are evaluated and errors are combined
+Result<string> validated = Result.Ensure(
+    email,
+    (v => !string.IsNullOrEmpty(v),   new Error("Email.Empty")),
+    (v => v.Contains('@'),            new Error("Email.InvalidFormat"))
+);
+// If both fail, result.Errors contains both Error objects
+```
+
+### `Result.Combine`
+
+Merge multiple `Result<T>` into one. If any is a failure, all distinct errors are aggregated.
+
+```csharp
+var r1 = Result.Ensure(name, v => v.Length > 0, new Error("Name.Empty"));
+var r2 = Result.Ensure(name, v => v.Length < 100, new Error("Name.TooLong"));
+
+Result<string> combined = Result.Combine(r1, r2);
+// combined.IsFailure == true if either r1 or r2 failed
+// combined.Errors contains all distinct errors from both
+```
+
+### Extension Methods (`ResultExtensions`)
+
+#### `Ensure` (extension)
+
+Chain additional validations on an existing `Result<T>`:
+
+```csharp
+Result<User> result = GetUser(id)
+    .Ensure(u => u.IsActive, new Error("User.Inactive"))
+    .Ensure(u => u.Balance >= 0, new Error("User.NegativeBalance"));
+```
+
+#### `Map`
+
+Transform the data inside a successful result:
+
+```csharp
+Result<UserDto> dto = GetUser(id)
+    .Map(user => new UserDto { Name = user.Name, Email = user.Email });
+// If GetUser failed, the failure propagates — Map is skipped
+```
+
+#### `OnSuccess`
+
+Execute logic only when the result is successful. Multiple overloads exist:
+
+```csharp
+// Action on success (returns Result)
+Result r = GetUser(id).OnSuccess(user => SendWelcomeEmail(user));
+
+// Func<Result> chaining
+Result r = CheckBalance(user).OnSuccess(() => DeductAmount(user, 100));
+
+// Func<T> — wrap return in success
+Result<Token> r = ValidateCredentials(creds).OnSuccess(() => GenerateToken());
+
+// Func<T, Result> — chain dependent operations
+Result r = GetUser(id).OnSuccess(user => DeactivateUser(user));
+
+// Func<Result<TIn>, Result<TOut>> — full transformation
+Result<OrderDto> r = GetOrder(id).OnSuccess(orderResult => MapToDto(orderResult));
+```
+
+#### `OnFailure`
+
+Execute logic only when the result is a failure:
+
+```csharp
+var result = GetUser(id)
+    .OnFailure(() => _logger.LogWarning("User not found"));
+```
+
+#### `OnBoth`
+
+Execute logic regardless of success or failure:
+
+The overload returning `Result<TOut>` is an exception: it short-circuits on failure and preserves the errors without invoking the callback.
+
+```csharp
+// Action<Result> — side effects
+GetUser(id).OnBoth(r => _logger.LogInformation($"Success: {r.IsSuccess}"));
+
+// Func<Result, T> — transform to any type
+string message = GetUser(id).OnBoth(r => r.IsSuccess ? "Found" : "Not found");
+
+// Func<Result<TIn>, TOut>
+ApiResponse response = GetUser(id).OnBoth(r =>
+    r.IsSuccess
+        ? new ApiResponse(200, r.Data)
+        : new ApiResponse(404, r.Errors));
+```
+
+#### `GetResultWithoutData`
+
+Return the success/failure state through the `Result` base type. The current implementation creates a `Result<Result>` wrapper; it does not erase data from the runtime object.
+
+```csharp
+Result<User> typed = GetUser(id);
+Result plain = typed.GetResultWithoutData(); // Base-type view; runtime object is Result<Result>
+```
+
+### Error Serialization
+
+```csharp
+// Serialize errors to JSON string
+string json = result.ErrorSerialize();
+// e.g. [{"Code":"User {0} was not found.","Values":["42"]}]
+
+// Deserialize back
 Error[] errors = Result.ErrorDeserialize(json);
 ```
 
-`new Error("User.NotFound", "Missing user")` puts `"Missing user"` in `Values[0]`. A consumer displaying only `Code` sees `"User.NotFound"`. Equality compares codes. Plain text or malformed JSON passed to `ErrorDeserialize` becomes a single error containing the original input.
+### `ResultList<TItem>`
 
-## Validation and callbacks
-
-```csharp
-var age = Result.Ensure(17,
-    (value => value >= 18, new Error("Age.TooYoung")),
-    (value => value <= 120, new Error("Age.TooHigh")));
-
-var eligible = age.Map(value => value >= 18);
-eligible.OnFailure(() => Console.WriteLine(eligible.ErrorSerialize()));
-```
-
-| Extension | When the callback runs |
-|---|---|
-| `Ensure` | On success. A failed predicate returns the supplied error. |
-| `Map` | On success. The return value becomes the new payload. |
-| `OnSuccess` | On success. Use it for a side effect or to chain an operation. |
-| `OnFailure` | On failure. The method returns the original result. |
-| `OnBoth` | On either outcome for actions and plain values. The overload returning `Result<TOut>` skips the callback on failure and preserves the errors. |
-
-`GetResultWithoutData()` returns a `Result` whose runtime type is `Result<Result>`. A successful wrapper retains the original result as its payload.
-
-## Pagination
+Wraps a collection with pagination metadata. Properties: `Items` (TItem[]), `TotalResults` (int), `ResultsPerPage` (int).
 
 ```csharp
-string[] pageItems = ["Ada", "Deniz"];
-var page = new ResultList<string>(pageItems, totalResults: 500);
-// Items contains two names, ResultsPerPage is 2 and TotalResults is 500.
+// Implicit conversion from array — TotalResults & ResultsPerPage = array.Length
+ResultList<UserDto> list = usersArray;
+
+// Manual — when total differs from page size (pagination)
+var list = new ResultList<UserDto>(pageItems, totalResults: 500);
+// list.Items         = pageItems
+// list.ResultsPerPage = pageItems.Length (e.g. 20)
+// list.TotalResults   = 500
 ```
 
-Passing only an array, including through implicit conversion, sets both counts to its length. You can update `TotalResults` and `ResultsPerPage` after construction.
+#### Common Pattern: Paginated API Response
+
+```csharp
+public Result<ResultList<ProductDto>> GetProducts(int page, int pageSize)
+{
+    var totalCount = _repository.Count();
+    var items = _repository.GetPage(page, pageSize).ToArray();
+    return new ResultList<ProductDto>(items, totalCount);
+    // Implicit: ResultList<T> → Result<ResultList<T>> via Result<T> implicit operator
+}
+```

@@ -26,12 +26,11 @@ permissions:
   contents: write
 
 env:
-  version: '10.0'
+  version: '11.0'
   productionBranch: 'master'
   stagingBranch: 'release-preview'
   testingBranch: 'release-qa'
   integrationBranch: 'develop'
-  hasSha: ${{contains(toJson(github.event.client_payload), '"sha"')}}
 
 defaults:
   run:
@@ -52,6 +51,7 @@ jobs:
       publishOutputPath: './artifacts/staging'
       projectFile: './src/Poyraz.EntityFramework/Poyraz.EntityFramework.csproj'
       repositoryDispatchEventType: 'Poyraz.EntityFramework'
+      DISPATCH_SHA: ${{ github.event.client_payload.sha }}
     if: contains(toJson(github.event.commits), '[skip ci]') == false
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -61,6 +61,7 @@ jobs:
       repositoryDispatchEventType: ${{env.repositoryDispatchEventType}}
       repository: ${{steps.extract_metadata.outputs.repository}}
       branch: ${{steps.extract_metadata.outputs.branch}}
+      sha: ${{steps.extract_metadata.outputs.sha}}
       isProduction: ${{steps.extract_metadata_environment.outputs.isProduction}}
       isStaging: ${{steps.extract_metadata_environment.outputs.isStaging}}
       isTesting: ${{steps.extract_metadata_environment.outputs.isTesting}}
@@ -68,25 +69,39 @@ jobs:
       isDevelopment: ${{steps.extract_metadata_environment.outputs.isDevelopment}}
 
     steps:
-      - if: env.hasSha=='false'
+      - if: github.event_name != 'repository_dispatch'
         name: Checkout
         uses: actions/checkout@v4
 
-      - if: env.hasSha=='true'
+      - if: github.event_name == 'repository_dispatch'
+        name: Validate dispatch commit
+        run: |
+          if [[ ! "$DISPATCH_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Expected a full commit SHA in client_payload.sha"
+            exit 1
+          fi
+
+      - if: github.event_name == 'repository_dispatch'
         name: CheckoutRepositoryDispatch
         uses: actions/checkout@v4
         with:
-          ref: ${{github.event.client_payload.branch}}
+          ref: ${{ github.event.client_payload.sha }}
 
       - name: Extract metadata
         id: extract_metadata
         shell: pwsh
+        env:
+          DISPATCH_BRANCH: ${{ github.event.client_payload.branch }}
         run: |
-          if ($env:hasSha -eq $true) {
-            $branch = "${{github.event.client_payload.branch}}"
+          $sha = git rev-parse --verify HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the checked-out commit.' }
+          if ($env:GITHUB_EVENT_NAME -eq 'repository_dispatch') {
+            if ($sha -ne $env:DISPATCH_SHA) { throw 'Checkout does not match the dispatch commit.' }
+            $branch = $env:DISPATCH_BRANCH
           } else {
             $branch = "$env:GITHUB_REF" -replace 'refs/heads/', ''
           };
+          Add-Content $env:GITHUB_OUTPUT "sha=$sha"
           Add-Content $env:GITHUB_OUTPUT "branch=$branch"
           Add-Content $env:GITHUB_OUTPUT "branchsafe=$($branch -replace '/', '-')"
           Add-Content $env:GITHUB_OUTPUT "repository=$($env:GITHUB_REPOSITORY -replace '.*/', '')"
@@ -95,13 +110,15 @@ jobs:
       - name: Extract metadata environment
         id: extract_metadata_environment
         shell: pwsh
+        env:
+          SOURCE_BRANCH: ${{ steps.extract_metadata.outputs.branch }}
         run: |
           $isProduction = 0
           $isStaging = 0
           $isTesting = 0
           $isIntegration = 0
           $isDevelopment = 0
-          $branch = "${{steps.extract_metadata.outputs.branch}}"
+          $branch = $env:SOURCE_BRANCH
 
           if ($branch -eq "${{env.productionBranch}}" -or "${{github.event.inputs.environment}}" -eq "production") {
             $isProduction = 1
@@ -136,15 +153,16 @@ jobs:
           Add-Content $env:GITHUB_OUTPUT "isDevelopment=$isDevelopment"
           Add-Content $env:GITHUB_ENV "version=$version"
 
-      - name: Setup .NET 10
+      - name: Setup .NET 11
         uses: actions/setup-dotnet@v4
         env:
-          DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet10
+          DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet11
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Add PackageManager
         run: |
+            echo "Project=$projectFile SDK=$(dotnet --version) Version=$version SHA=${{ steps.extract_metadata.outputs.sha }}"
             dotnet nuget add source https://nuget.pkg.github.com/umitkayikcioglu/index.json -n github -u ${{github.actor}} -p ${{secrets.PAT}} --store-password-in-clear-text
 
       - name: Test
@@ -160,7 +178,59 @@ jobs:
           if-no-files-found: error
 
       - name: Restore
-        run: dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version
+        run: |
+          # Both workflows can start on the same push. Only EF needs a published dependency.
+          timeout 5m bash -e <<'PROBE'
+          package=poyraz.helpers.primitives
+          base="https://api.nuget.org/v3-flatcontainer/$package"
+          file=$(mktemp)
+          trap 'rm -f "$file"' EXIT
+          trap 'echo "::error::Primitives 11.x unavailable after 5 minutes. Confirm publication and rerun EF."; exit 1' TERM
+
+          fetch() {
+            local status
+            status=$(curl -sL --proto '=https' --max-time 15 -o "$file" -w '%{http_code}' "$base/$1") || {
+              case $? in
+                6|7|18|28|52|55|56|92) echo "::warning::Temporary NuGet connection failure"; return 1 ;;
+                *) echo "::error::NuGet request failed"; exit 1 ;;
+              esac
+            }
+            case "$status" in
+              200) return 0 ;;
+              404) return 1 ;;
+              408|429|500|502|503|504) echo "::warning::NuGet HTTP $status"; return 1 ;;
+              *) echo "::error::NuGet HTTP $status"; exit 1 ;;
+            esac
+          }
+
+          delay=2
+          while true; do
+            if fetch index.json; then
+              stable=$(jq -ers '
+                def valid_version:
+                  "(0|[1-9][0-9]*)" as $number
+                  | "(\($number)|[0-9]*[a-z-][0-9a-z-]*)" as $label
+                  | type == "string" and test(
+                      "\\A\($number)([.]\($number)){2}([.][1-9][0-9]*)?(-\($label)([.]\($label))*)?\\z"
+                    );
+                if length == 1 then .[0].versions else error("Invalid NuGet index") end
+                | if type == "array" and all(.[]; valid_version) then . else error("Invalid NuGet index") end
+                | map(select(startswith("11.") and (contains("-") | not)))
+                | max_by(split(".") | map(tonumber)) // ""
+              ' "$file" 2>/dev/null) || { echo "::error::Invalid NuGet index"; exit 1; }
+              if [[ -n "$stable" ]] && fetch "$stable/$package.$stable.nupkg"; then
+                unzip -tq "$file" >/dev/null || { echo "::error::Invalid Primitives package"; exit 1; }
+                echo "Primitives $stable available on NuGet.org after ${SECONDS}s"
+                exit 0
+              fi
+            fi
+            echo "Waiting for stable Primitives 11.x on NuGet.org (${SECONDS}s elapsed)"
+            sleep $((delay + RANDOM % 3))
+            delay=$((delay < 16 ? delay * 2 : 16))
+          done
+          PROBE
+          dotnet restore $projectFile -p:Configuration=$buildConfiguration -p:Version=$version
+          jq -er '.libraries | keys[] | select(test("^Poyraz[.]Helpers[.]Primitives/11[.][0-9]+[.][0-9]+([.][1-9][0-9]*)?$"))' "$(dirname "$projectFile")/obj/project.assets.json"
 
       - name: Build
         run: dotnet build $projectFile --configuration $buildConfiguration --no-restore -p:Version=$version
@@ -185,12 +255,13 @@ jobs:
         with:
           script: |
             const tag = 'tags/v${{env.version}}';
+            const sha = '${{ steps.extract_metadata.outputs.sha }}';
             try {
               await github.rest.git.createRef({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 ref: `refs/${tag}`,
-                sha: context.sha
+                sha
               });
             } catch (error) {
               if (error.status !== 422) throw error;
@@ -199,7 +270,7 @@ jobs:
                 repo: context.repo.repo,
                 ref: tag
               });
-              if (data.object.sha !== context.sha) {
+              if (data.object.sha !== sha) {
                 throw new Error(`Existing ${tag} points to a different commit.`);
               }
             }
@@ -212,6 +283,7 @@ jobs:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
         with:
           tag_name: v${{env.version}}
+          target_commitish: ${{ steps.extract_metadata.outputs.sha }}
           name: ${{github.workflow}}.${{env.version}}
           draft: false
           prerelease: false
@@ -239,12 +311,12 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - name: Setup .NET 10
+      - name: Setup .NET 11
         uses: actions/setup-dotnet@v4
         env:
-          DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet10
+          DOTNET_INSTALL_DIR: ${{runner.temp}}/dotnet11
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Download packages
         uses: actions/download-artifact@v4
@@ -281,4 +353,4 @@ jobs:
           token: ${{secrets.PAT}}
           repository: ${{matrix.repo}}
           event-type: ${{needs.build.outputs.repositoryDispatchEventType}}
-          client-payload: '{"sha": "${{github.sha}}", "version": "${{needs.build.outputs.version}}", "repository": "${{needs.build.outputs.repository}}", "branch": "${{needs.build.outputs.branch}}", "isProduction": "${{needs.build.outputs.isProduction}}", "isStaging": "${{needs.build.outputs.isStaging}}", "isTesting": "${{needs.build.outputs.isTesting}}", "isIntegration": "${{needs.build.outputs.isIntegration}}", "isDevelopment": "${{needs.build.outputs.isDevelopment}}"}'
+          client-payload: '{"sha": "${{needs.build.outputs.sha}}", "version": "${{needs.build.outputs.version}}", "repository": "${{needs.build.outputs.repository}}", "branch": "${{needs.build.outputs.branch}}", "isProduction": "${{needs.build.outputs.isProduction}}", "isStaging": "${{needs.build.outputs.isStaging}}", "isTesting": "${{needs.build.outputs.isTesting}}", "isIntegration": "${{needs.build.outputs.isIntegration}}", "isDevelopment": "${{needs.build.outputs.isDevelopment}}"}'

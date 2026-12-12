@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsTestProject>true</IsTestProject>
@@ -14,6 +14,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Poyraz.EntityFramework/Poyraz.EntityFramework.csproj" />
     <ProjectReference Include="../../src/Poyraz.Helpers.Primitives/Poyraz.Helpers.Primitives.csproj" Condition="'$(Configuration)' == 'Debug'" />
-    <PackageReference Include="Poyraz.Helpers.Primitives" Version="10.*" Condition="'$(Configuration)' == 'Release'" />
+    <PackageReference Include="Poyraz.Helpers.Primitives" Version="11.*" Condition="'$(Configuration)' == 'Release'" />
   </ItemGroup>
 </Project>

@@ -1,142 +1,50 @@
 # Poyraz
 
-Poyraz is a suite of .NET libraries for **functional error handling** and **Entity Framework Core abstractions**. It provides the Result Pattern for safe error propagation without exceptions, and clean Repository/UnitOfWork/Specification patterns for data access.
+Poyraz provides two .NET libraries. Use Primitives to return validation results and EntityFramework to query and save data through EF Core.
 
-## .NET 10 upgrade
+## Packages
 
-The 10.x packages target `net10.0` and require .NET 10. EntityFramework uses EF Core `10.*`; use a compatible EF Core 10 provider in consuming applications. Applications remaining on .NET 8 should keep the 8.x packages.
+| Package | Guide | NuGet |
+|---|---|---|
+| `Poyraz.Helpers.Primitives` | [Results, errors and pagination](src/Poyraz.Helpers.Primitives/README.md) | [![Primitives version](https://img.shields.io/nuget/v/Poyraz.Helpers.Primitives.svg?logo=nuget)](https://www.nuget.org/packages/Poyraz.Helpers.Primitives) ![Primitives downloads](https://img.shields.io/nuget/dt/Poyraz.Helpers.Primitives.svg?logo=nuget&color=yellow) |
+| `Poyraz.EntityFramework` | [Repositories, specifications and transactions](src/Poyraz.EntityFramework/README.md) | [![EntityFramework version](https://img.shields.io/nuget/v/Poyraz.EntityFramework.svg?logo=nuget)](https://www.nuget.org/packages/Poyraz.EntityFramework) ![EntityFramework downloads](https://img.shields.io/nuget/dt/Poyraz.EntityFramework.svg?logo=nuget&color=yellow) |
 
-Use a .NET 10 SDK. Debug references the local Primitives project; Release restores Primitives `10.*` from a package feed. Automatic packaging and `LangVersion=latest` are retained.
+Match the package major version to your target framework. Use 11.x for `net11.0`, 10.x for `net10.0` and 8.x for `net8.0`. Choose one of these commands when 11.x is available on your feed.
+
+```sh
+# Result types only
+dotnet add package Poyraz.Helpers.Primitives --version "11.*"
+
+# EF Core integration, including Result types
+dotnet add package Poyraz.EntityFramework --version "11.*"
+```
+
+Before upgrading to EF Core 11, review the [provider requirements and split-query behavior](src/Poyraz.EntityFramework/README.md#upgrading-to-11x).
+
+## Build and test
+
+From the repository root, use the .NET 11 SDK and PowerShell 7. The full suite needs Docker for SQL Server 2022 at compatibility level 160.
 
 ```pwsh
 dotnet restore Poyraz.sln -p:Configuration=Debug
 dotnet build Poyraz.sln -c Debug --no-restore
-pwsh ./tools/verify-net10-upgrade.ps1 -CheckGateFailures
+pwsh -NoProfile -File ./tools/verify-net10-upgrade.ps1 -NoRestore -CheckGateFailures
 ```
 
-The test command requires Docker and runs SQL Server 2022 with compatibility level 160. It writes TRX and Cobertura reports under `artifacts/test-results` and requires at least 80% line coverage in each library. Use `-Scope Primitives` to run only the Primitives unit tests.
+Use `-Scope Primitives` for the Docker-free Primitives suite. The runner writes TRX and Cobertura reports to `artifacts/test-results` and requires 80% line coverage per library.
 
-Both existing workflows retain their channels and independent `10.0.${GITHUB_RUN_NUMBER}` counters. Before the first EntityFramework Release build, publish a stable Primitives 10.x package (or supply one through a local feed). No particular patch is required. Preview EntityFramework builds also consume stable Primitives; the generated package records the dependency version selected at restore. See the [test contract](docs/test-cases/net10-upgrade.md) for migration checks and results.
+## Release builds
 
-## Packages
+Debug references the local Primitives project. Release requires a stable Primitives `11.*` package, including for preview builds. For local validation, pack Primitives into a temporary feed first and [restore Release separately](docs/test-cases/net11-upgrade.md#reproduction).
 
-### Poyraz.Helpers.Primitives
+Each workflow uses its own `11.0.${GITHUB_RUN_NUMBER}`. Publish stable Primitives first. EntityFramework waits up to five minutes for the package on NuGet.org. If the wait expires, confirm the download works and rerun only EntityFramework for the same commit.
 
-[![](https://img.shields.io/nuget/v/Poyraz.Helpers.Primitives.svg?logo=nuget)](https://www.nuget.org/packages/Poyraz.Helpers.Primitives)
-![](https://img.shields.io/nuget/dt/Poyraz.Helpers.Primitives.svg?logo=nuget&color=yellow)
-
-Functional error handling via the Result Pattern. Return `Result` / `Result<T>` instead of throwing exceptions.
-
-**Key types:** `Result`, `Result<T>`, `ResultList<TItem>`, `Error`
-
-```bash
-dotnet add package Poyraz.Helpers.Primitives
-```
-
-```csharp
-using Poyraz.Helpers.Primitives;
-
-// Return errors without exceptions
-public Result<User> GetUser(int id)
-{
-    var user = _repo.FindById(id);
-    if (user == null)
-        return Result.Failure<User>(new Error("User.NotFound"));
-
-    return user; // implicit conversion to Result<User>
-}
-
-// Validate with Ensure — collects all errors
-var validated = Result.Ensure(email,
-    (v => !string.IsNullOrEmpty(v), new Error("Email.Empty")),
-    (v => v.Contains('@'),          new Error("Email.InvalidFormat"))
-);
-
-// Chain operations with OnSuccess / Map
-Result<UserDto> dto = GetUser(id)
-    .Ensure(u => u.IsActive, new Error("User.Inactive"))
-    .Map(u => new UserDto { Name = u.Name });
-
-// Paginated results
-var list = new ResultList<UserDto>(pageItems, totalResults: 500);
-```
-
-📖 [Full documentation →](src/Poyraz.Helpers.Primitives/README.md)
-
----
-
-### Poyraz.EntityFramework
-
-[![](https://img.shields.io/nuget/v/Poyraz.EntityFramework.svg?logo=nuget)](https://www.nuget.org/packages/Poyraz.EntityFramework)
-![](https://img.shields.io/nuget/dt/Poyraz.EntityFramework.svg?logo=nuget&color=yellow)
-
-Repository, UnitOfWork, and Specification patterns for Entity Framework Core with built-in dynamic sorting, searching, and pagination from query strings.
-
-**Key types:** `IUnitOfWork`, `IRepository<T>`, `Specification<T>`, `QueryStringParameters`, `QueryableExtensions`
-
-```bash
-dotnet add package Poyraz.EntityFramework
-```
-
-```csharp
-using Poyraz.EntityFramework;
-using Poyraz.EntityFramework.Abstractions;
-using Poyraz.EntityFramework.Specifications;
-
-// 1. Register in DI
-builder.Services.AddUnitOfWork<MyDbContext>();
-
-// 2. Define a specification
-public class ActiveProductsSpec : Specification<Product>
-{
-    public ActiveProductsSpec() : base(p => p.IsActive)
-    {
-        ApplyOrderBy(p => p.Name);
-        AddInclude(p => p.Category);
-    }
-}
-
-// 3. Use via UnitOfWork
-public class ProductService
-{
-    private readonly IUnitOfWork _unitOfWork;
-
-    public ProductService(IUnitOfWork unitOfWork)
-    {
-        _unitOfWork = unitOfWork;
-    }
-
-    public async Task<List<Product>> GetActiveAsync()
-    {
-        var repo = _unitOfWork.Repository<Product>();
-        return await repo.Find(new ActiveProductsSpec()).ToListAsync();
-    }
-
-    public async Task CreateAsync(Product product)
-    {
-        _unitOfWork.Repository<Product>().Add(product);
-        await _unitOfWork.SaveChangesAsync();
-    }
-}
-
-// 4. Dynamic search + sort + page from API query strings
-var results = await repo.AsQueryable()
-    .ApplyQueryStringParametersAsync<Product, ProductDto>(
-        queryParams,
-        projection: p => new ProductDto { Id = p.Id, Name = p.Name },
-        searchFields: new() { p => p.Name, p => p.Description }
-    );
-// Returns ResultList<ProductDto> with Items, TotalResults, ResultsPerPage
-```
-
-📖 [Full documentation →](src/Poyraz.EntityFramework/README.md)
-
----
+[.NET 11 test results](docs/test-cases/net11-upgrade.md#test-execution-summary) · [.NET 10 baseline](docs/test-cases/net10-upgrade.md) · [Changelog](CHANGELOG.md)
 
 ## Contributing
 
-Contributions are welcome! Please submit issues and pull requests to help improve these libraries.
+See the [contribution guide](.github/CONTRIBUTING.md) for issues and pull requests.
 
 ## License
 
-These projects are licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)
